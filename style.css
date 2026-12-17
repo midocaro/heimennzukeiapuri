@@ -233,6 +233,7 @@
   .ai-key-status.ready { color: #86efac; font-weight: 700; }
   .card-header { font-size: 0.8rem; font-weight: 700; color: var(--accent); margin-bottom: 7px; }
   .shape-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 7px; }
+  .shape-grid.two-cols { grid-template-columns: repeat(2, 1fr); }
   .shape-btn {
     background: var(--bg-panel); color: var(--text-main); border: 1px solid var(--border-color);
     border-radius: 6px; padding: 6px 3px; font-size: 0.74rem; font-weight: 600; cursor: pointer;

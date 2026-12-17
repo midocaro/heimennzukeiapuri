@@ -127,14 +127,18 @@
   const DEFAULT_DIMS = {
     triangle:      { w: 8, h: 6, extra: -1 },
     right_tri:     { w: 8, h: 6, extra: 0 },
+    isosceles:     { w: 8, h: 7, extra: 0 },
+    equilateral:   { w: 8, h: 6.9, extra: 0 },
+    quad:          { w: 9, h: 6, extra: 0 },
     rect:          { w: 9, h: 5, extra: 0 },
+    square:        { w: 7, h: 7, extra: 0 },
     parallelogram: { w: 8, h: 5, extra: 2.5 },
     circle:        { w: 5, h: 5, extra: 0 },
     sector:        { w: 6, h: 6, extra: 120 }
   };
 
   const TOOL_STATUS_MAP = {
-    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v1.1 SVG・手書き対応）'],
+    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v1.2 SVG・手書き対応）'],
     inner: ['補助線・塗りモード', '頂点・中点・中心・円周の丸（●）をタップして線を引く／塗る'],
     mark:  ['辺の色分け・記号モード', '辺をタップして色分け・等長（＝）・平行（∥）記号を切替'],
     area:  ['面積・分割モード', '公式・計算結果と高さガイドを表示中（スライダー変更に連動）']
@@ -288,6 +292,7 @@
 
   function syncDimensionUI() {
     const t = state.shapeType;
+    dimRowW.classList.remove('hidden');
     dimRowH.classList.remove('hidden');
     dimRowExtra.classList.remove('hidden');
     if (t === 'triangle') {
@@ -300,11 +305,31 @@
       dimRowExtra.classList.add('hidden');
       sliderDimW.min = 2; sliderDimW.max = 16; sliderDimW.step = 0.5;
       sliderDimH.min = 2; sliderDimH.max = 12; sliderDimH.step = 0.5;
+    } else if (t === 'isosceles') {
+      lblDimW.textContent = '底辺 BC'; lblDimH.textContent = '高さ';
+      dimRowExtra.classList.add('hidden');
+      sliderDimW.min = 2; sliderDimW.max = 16; sliderDimW.step = 0.5;
+      sliderDimH.min = 2; sliderDimH.max = 12; sliderDimH.step = 0.5;
+    } else if (t === 'equilateral') {
+      lblDimW.textContent = '1辺の長さ';
+      dimRowH.classList.add('hidden');
+      dimRowExtra.classList.add('hidden');
+      sliderDimW.min = 2; sliderDimW.max = 14; sliderDimW.step = 0.5;
+    } else if (t === 'quad') {
+      lblDimW.textContent = '横の目安'; lblDimH.textContent = '縦の目安';
+      dimRowExtra.classList.add('hidden');
+      sliderDimW.min = 2; sliderDimW.max = 16; sliderDimW.step = 0.5;
+      sliderDimH.min = 2; sliderDimH.max = 12; sliderDimH.step = 0.5;
     } else if (t === 'rect') {
       lblDimW.textContent = '横 BC'; lblDimH.textContent = '縦 AB';
       dimRowExtra.classList.add('hidden');
       sliderDimW.min = 2; sliderDimW.max = 16; sliderDimW.step = 0.5;
       sliderDimH.min = 2; sliderDimH.max = 12; sliderDimH.step = 0.5;
+    } else if (t === 'square') {
+      lblDimW.textContent = '1辺の長さ';
+      dimRowH.classList.add('hidden');
+      dimRowExtra.classList.add('hidden');
+      sliderDimW.min = 2; sliderDimW.max = 12; sliderDimW.step = 0.5;
     } else if (t === 'parallelogram') {
       lblDimW.textContent = '底辺 BC'; lblDimH.textContent = '高さ'; lblDimExtra.textContent = '傾き（横ズレ）';
       sliderDimW.min = 2; sliderDimW.max = 14; sliderDimW.step = 0.5;
@@ -314,13 +339,13 @@
       lblDimW.textContent = '半径 r';
       dimRowH.classList.add('hidden');
       dimRowExtra.classList.add('hidden');
-      sliderDimW.min = 2; sliderDimW.max = 7; sliderDimW.step = 0.5;
+      sliderDimW.min = 2; sliderDimW.max = 7; sliderDimW.step = 0.1;
     } else if (t === 'sector') {
       lblDimW.textContent = '半径 r';
       dimRowH.classList.add('hidden');
       lblDimExtra.textContent = '中心角（°）';
-      sliderDimW.min = 2; sliderDimW.max = 7; sliderDimW.step = 0.5;
-      sliderDimExtra.min = 30; sliderDimExtra.max = 330; sliderDimExtra.step = 5;
+      sliderDimW.min = 2; sliderDimW.max = 7; sliderDimW.step = 0.1;
+      sliderDimExtra.min = 20; sliderDimExtra.max = 340; sliderDimExtra.step = 1;
     }
     sliderDimW.value = String(state.dims.w); valDimW.textContent = fmtNum(state.dims.w);
     sliderDimH.value = String(state.dims.h); valDimH.textContent = fmtNum(state.dims.h);
@@ -347,13 +372,48 @@
       ];
       edges = [{ i1: 0, i2: 1, colorIdx: 0, mark: 'none' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'none' }, { i1: 2, i2: 0, colorIdx: 0, mark: 'none' }];
     } else if (type === 'right_tri') {
+      // B（直角）を固定し、Aは縦方向のみ、Cは横方向のみ移動
+      const bx = CX - 130, by = CY + 115;
       vertices = [
-        { label: 'A', x: CX - hw, y: CY - hh, draggable: true },
+        { label: 'A', x: bx, y: by - h * UNIT, draggable: true },
+        { label: 'B', x: bx, y: by, draggable: false },
+        { label: 'C', x: bx + w * UNIT, y: by, draggable: true }
+      ];
+      edges = [{ i1: 0, i2: 1, colorIdx: 0, mark: 'none' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'none' }, { i1: 2, i2: 0, colorIdx: 0, mark: 'none' }];
+    } else if (type === 'isosceles') {
+      // 二等辺三角形：Aは縦のみ、B/Cは左右対称に横のみ
+      vertices = [
+        { label: 'A', x: CX, y: CY - hh, draggable: true },
         { label: 'B', x: CX - hw, y: CY + hh, draggable: true },
         { label: 'C', x: CX + hw, y: CY + hh, draggable: true }
       ];
-      edges = [{ i1: 0, i2: 1, colorIdx: 0, mark: 'none' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'none' }, { i1: 2, i2: 0, colorIdx: 0, mark: 'none' }];
+      edges = [{ i1: 0, i2: 1, colorIdx: 0, mark: 'equal' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'none' }, { i1: 2, i2: 0, colorIdx: 0, mark: 'equal' }];
+    } else if (type === 'equilateral') {
+      // 正三角形：大きさのみ変更可能
+      const side = w * UNIT;
+      const triH = side * Math.sqrt(3) / 2;
+      const topY = CY - (triH * 2) / 3;
+      const botY = CY + triH / 3;
+      vertices = [
+        { label: 'A', x: CX, y: topY, draggable: true },
+        { label: 'B', x: CX - side / 2, y: botY, draggable: true },
+        { label: 'C', x: CX + side / 2, y: botY, draggable: true }
+      ];
+      edges = [{ i1: 0, i2: 1, colorIdx: 0, mark: 'equal' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'equal' }, { i1: 2, i2: 0, colorIdx: 0, mark: 'equal' }];
+    } else if (type === 'quad') {
+      // 一般の四角形：4頂点すべて自由に移動可能
+      vertices = [
+        { label: 'A', x: CX - hw + 25, y: CY - hh - 10, draggable: true },
+        { label: 'D', x: CX + hw - 10, y: CY - hh + 20, draggable: true },
+        { label: 'C', x: CX + hw + 15, y: CY + hh, draggable: true },
+        { label: 'B', x: CX - hw - 15, y: CY + hh - 15, draggable: true }
+      ];
+      edges = [
+        { i1: 0, i2: 1, colorIdx: 0, mark: 'none' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'none' },
+        { i1: 2, i2: 3, colorIdx: 0, mark: 'none' }, { i1: 3, i2: 0, colorIdx: 0, mark: 'none' }
+      ];
     } else if (type === 'rect') {
+      // 長方形：直角を維持して縦横の伸び縮みのみ
       vertices = [
         { label: 'A', x: CX - hw, y: CY - hh, draggable: true },
         { label: 'D', x: CX + hw, y: CY - hh, draggable: true },
@@ -364,7 +424,21 @@
         { i1: 0, i2: 1, colorIdx: 0, mark: 'none' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'none' },
         { i1: 2, i2: 3, colorIdx: 0, mark: 'none' }, { i1: 3, i2: 0, colorIdx: 0, mark: 'none' }
       ];
+    } else if (type === 'square') {
+      // 正方形：大きさのみ変更可能
+      const hs = (w * UNIT) / 2;
+      vertices = [
+        { label: 'A', x: CX - hs, y: CY - hs, draggable: true },
+        { label: 'D', x: CX + hs, y: CY - hs, draggable: true },
+        { label: 'C', x: CX + hs, y: CY + hs, draggable: true },
+        { label: 'B', x: CX - hs, y: CY + hs, draggable: true }
+      ];
+      edges = [
+        { i1: 0, i2: 1, colorIdx: 0, mark: 'equal' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'equal' },
+        { i1: 2, i2: 3, colorIdx: 0, mark: 'equal' }, { i1: 3, i2: 0, colorIdx: 0, mark: 'equal' }
+      ];
     } else if (type === 'parallelogram') {
+      // 平行四辺形：平行を維持したまま伸び縮み・傾き変更
       const sk = extra * UNIT;
       vertices = [
         { label: 'A', x: CX - hw + sk * 0.5, y: CY - hh, draggable: true },
@@ -380,8 +454,8 @@
       const r = w * UNIT;
       centerPt = { label: 'O', x: CX, y: CY };
       vertices = [
-        { label: 'A', x: CX + r, y: CY, draggable: false },
-        { label: 'B', x: CX - r, y: CY, draggable: false }
+        { label: 'A', x: CX + r, y: CY, draggable: true },
+        { label: 'B', x: CX - r, y: CY, draggable: true }
       ];
       edges = [];
     } else if (type === 'sector') {
@@ -390,10 +464,10 @@
       const rad = (deg * Math.PI) / 180;
       const a0 = -rad / 2 - Math.PI / 2;
       const a1 = rad / 2 - Math.PI / 2;
-      centerPt = { label: 'O', x: CX, y: CY + r * 0.28 };
+      centerPt = { label: 'O', x: CX, y: CY + 10 };
       vertices = [
-        { label: 'A', x: centerPt.x + r * Math.cos(a0), y: centerPt.y + r * Math.sin(a0), draggable: false },
-        { label: 'B', x: centerPt.x + r * Math.cos(a1), y: centerPt.y + r * Math.sin(a1), draggable: false }
+        { label: 'A', x: centerPt.x + r * Math.cos(a0), y: centerPt.y + r * Math.sin(a0), draggable: true },
+        { label: 'B', x: centerPt.x + r * Math.cos(a1), y: centerPt.y + r * Math.sin(a1), draggable: true }
       ];
       edges = [];
     }
@@ -521,9 +595,12 @@
       if (t === 'right_tri' && state.showAnnotations) {
         drawAngleMark(layerAnnotations, vertices[0], vertices[1], vertices[2], '90°');
       }
+      if ((t === 'rect' || t === 'square') && state.showAnnotations) {
+        drawAngleMark(layerAnnotations, vertices[0], vertices[3], vertices[2], '90°');
+      }
       // 面積モードの補助線
       if (state.toolMode === 'area' && state.showAreaHint) {
-        if (t === 'triangle' || t === 'parallelogram') {
+        if (t === 'triangle' || t === 'isosceles' || t === 'equilateral' || t === 'parallelogram') {
           const topP = vertices[0];
           const baseY = t === 'triangle' ? vertices[1].y : vertices[2].y;
           layerAreaFill.appendChild(el('line', { x1: topP.x, y1: topP.y, x2: topP.x, y2: baseY, stroke: '#16a34a', 'stroke-width': 2.5, 'stroke-dasharray': '6 4' }));
@@ -640,16 +717,25 @@
     areaHud.classList.remove('hidden');
     const t = state.shapeType;
     let formula = '', val = '';
-    if (t === 'triangle' || t === 'right_tri') {
+    if (t === 'triangle' || t === 'right_tri' || t === 'isosceles' || t === 'equilateral') {
       const base = Math.hypot(vertices[2].x - vertices[1].x, vertices[2].y - vertices[1].y) / UNIT;
       const height = Math.abs(vertices[1].y - vertices[0].y) / UNIT;
       formula = `底辺 ${fmtNum(base)} × 高さ ${fmtNum(height)} ÷ 2`;
       val = `面積 ≈ ${fmtNum(base * height / 2)} cm²`;
-    } else if (t === 'rect') {
+    } else if (t === 'rect' || t === 'square') {
       const w = Math.hypot(vertices[1].x - vertices[0].x, vertices[1].y - vertices[0].y) / UNIT;
       const h = Math.hypot(vertices[2].x - vertices[1].x, vertices[2].y - vertices[1].y) / UNIT;
-      formula = `横 ${fmtNum(w)} × 縦 ${fmtNum(h)}`;
+      formula = t === 'square' ? `1辺 ${fmtNum(w)} × ${fmtNum(w)}` : `横 ${fmtNum(w)} × 縦 ${fmtNum(h)}`;
       val = `面積 ≈ ${fmtNum(w * h)} cm²`;
+    } else if (t === 'quad') {
+      let s = 0;
+      for (let i = 0; i < vertices.length; i++) {
+        const a = vertices[i], b = vertices[(i + 1) % vertices.length];
+        s += a.x * b.y - b.x * a.y;
+      }
+      const area = Math.abs(s) / (2 * UNIT * UNIT);
+      formula = '座標から面積を計算';
+      val = `面積 ≈ ${fmtNum(area)} cm²`;
     } else if (t === 'parallelogram') {
       const base = Math.hypot(vertices[2].x - vertices[3].x, vertices[2].y - vertices[3].y) / UNIT;
       const height = Math.abs(vertices[2].y - vertices[1].y) / UNIT;
@@ -717,13 +803,185 @@
     customDragging = idx;
     sfx.tap();
   }
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+  function applyShapeDrag(idx, p) {
+    const t = state.shapeType;
+    const px = clamp(p.x, 40, VIEW_W - 40);
+    const py = clamp(p.y, 40, VIEW_H - 40);
+
+    if (t === 'triangle' || t === 'quad') {
+      // 自由移動
+      vertices[idx].x = px;
+      vertices[idx].y = py;
+      renderAll();
+      return;
+    }
+
+    if (t === 'right_tri') {
+      // B（直角）は固定。Aは縦のみ、Cは横のみ
+      const B = vertices[1];
+      if (idx === 0) {
+        const newH = clamp((B.y - py) / UNIT, 2, 12);
+        state.dims.h = Math.round(newH * 10) / 10;
+        vertices[0].x = B.x;
+        vertices[0].y = B.y - state.dims.h * UNIT;
+      } else if (idx === 2) {
+        const newW = clamp((px - B.x) / UNIT, 2, 16);
+        state.dims.w = Math.round(newW * 10) / 10;
+        vertices[2].x = B.x + state.dims.w * UNIT;
+        vertices[2].y = B.y;
+      }
+      syncDimensionUI();
+      renderAll();
+      return;
+    }
+
+    if (t === 'isosceles') {
+      // 二等辺を維持：Aは縦のみ（x=CX）、B/Cは左右対称に横のみ
+      if (idx === 0) {
+        const halfH = clamp((CY + (state.dims.h * UNIT) / 2 - py) / UNIT, 2, 12);
+        state.dims.h = Math.round(halfH * 10) / 10;
+      } else {
+        const newW = clamp((Math.abs(px - CX) * 2) / UNIT, 2, 16);
+        state.dims.w = Math.round(newW * 10) / 10;
+      }
+      const hw = (state.dims.w * UNIT) / 2, hh = (state.dims.h * UNIT) / 2;
+      vertices[0].x = CX;      vertices[0].y = CY - hh;
+      vertices[1].x = CX - hw; vertices[1].y = CY + hh;
+      vertices[2].x = CX + hw; vertices[2].y = CY + hh;
+      syncDimensionUI();
+      renderAll();
+      return;
+    }
+
+    if (t === 'equilateral') {
+      // 正三角形：大きさのみ変更
+      let sidePx;
+      if (idx === 0) {
+        const triH = Math.max(40, (CY - py) * 1.5);
+        sidePx = (triH * 2) / Math.sqrt(3);
+      } else {
+        sidePx = Math.abs(px - CX) * 2;
+      }
+      state.dims.w = Math.round(clamp(sidePx / UNIT, 2, 14) * 10) / 10;
+      const side = state.dims.w * UNIT;
+      const triH = side * Math.sqrt(3) / 2;
+      const topY = CY - (triH * 2) / 3;
+      const botY = CY + triH / 3;
+      vertices[0].x = CX;            vertices[0].y = topY;
+      vertices[1].x = CX - side / 2; vertices[1].y = botY;
+      vertices[2].x = CX + side / 2; vertices[2].y = botY;
+      syncDimensionUI();
+      renderAll();
+      return;
+    }
+
+    if (t === 'rect') {
+      // 長方形：直角を維持して縦横の伸び縮みのみ（中心対称）
+      const newW = clamp((Math.abs(px - CX) * 2) / UNIT, 2, 16);
+      const newH = clamp((Math.abs(py - CY) * 2) / UNIT, 2, 12);
+      state.dims.w = Math.round(newW * 10) / 10;
+      state.dims.h = Math.round(newH * 10) / 10;
+      const hw = (state.dims.w * UNIT) / 2, hh = (state.dims.h * UNIT) / 2;
+      vertices[0].x = CX - hw; vertices[0].y = CY - hh;
+      vertices[1].x = CX + hw; vertices[1].y = CY - hh;
+      vertices[2].x = CX + hw; vertices[2].y = CY + hh;
+      vertices[3].x = CX - hw; vertices[3].y = CY + hh;
+      syncDimensionUI();
+      renderAll();
+      return;
+    }
+
+    if (t === 'square') {
+      // 正方形：大きさのみ変更（中心対称）
+      const maxHalf = Math.max(Math.abs(px - CX), Math.abs(py - CY));
+      const newW = clamp((maxHalf * 2) / UNIT, 2, 12);
+      state.dims.w = Math.round(newW * 10) / 10;
+      state.dims.h = state.dims.w;
+      const hs = (state.dims.w * UNIT) / 2;
+      vertices[0].x = CX - hs; vertices[0].y = CY - hs;
+      vertices[1].x = CX + hs; vertices[1].y = CY - hs;
+      vertices[2].x = CX + hs; vertices[2].y = CY + hs;
+      vertices[3].x = CX - hs; vertices[3].y = CY + hs;
+      syncDimensionUI();
+      renderAll();
+      return;
+    }
+
+    if (t === 'parallelogram') {
+      // 平行四辺形：平行を維持して伸び縮み・傾き変更
+      const newH = clamp((Math.abs(py - CY) * 2) / UNIT, 2, 11);
+      state.dims.h = Math.round(newH * 10) / 10;
+      const hw = (state.dims.w * UNIT) / 2;
+      if (idx === 0 || idx === 3) {
+        // 左側：横幅または傾き調整
+        if (idx === 0) {
+          const skew = clamp(((px - (CX - hw)) * 2) / UNIT, -5, 5);
+          state.dims.extra = Math.round(skew * 10) / 10;
+        } else {
+          const wNew = clamp(((CX - px - (state.dims.extra * UNIT) * 0.5) * 2) / UNIT, 2, 14);
+          state.dims.w = Math.round(wNew * 10) / 10;
+        }
+      } else {
+        // 右側
+        if (idx === 1) {
+          const skew = clamp(((px - (CX + hw)) * 2) / UNIT, -5, 5);
+          state.dims.extra = Math.round(skew * 10) / 10;
+        } else {
+          const wNew = clamp(((px - CX + (state.dims.extra * UNIT) * 0.5) * 2) / UNIT, 2, 14);
+          state.dims.w = Math.round(wNew * 10) / 10;
+        }
+      }
+      const hw2 = (state.dims.w * UNIT) / 2, hh2 = (state.dims.h * UNIT) / 2;
+      const sk = state.dims.extra * UNIT;
+      vertices[0].x = CX - hw2 + sk * 0.5; vertices[0].y = CY - hh2;
+      vertices[1].x = CX + hw2 + sk * 0.5; vertices[1].y = CY - hh2;
+      vertices[2].x = CX + hw2 - sk * 0.5; vertices[2].y = CY + hh2;
+      vertices[3].x = CX - hw2 - sk * 0.5; vertices[3].y = CY + hh2;
+      syncDimensionUI();
+      renderAll();
+      return;
+    }
+
+    if (t === 'circle') {
+      // 円：A/Bをドラッグして半径を変更
+      const rPx = Math.hypot(px - centerPt.x, py - centerPt.y);
+      state.dims.w = Math.round(clamp(rPx / UNIT, 2, 7) * 10) / 10;
+      const r = state.dims.w * UNIT;
+      vertices[0].x = centerPt.x + r; vertices[0].y = centerPt.y;
+      vertices[1].x = centerPt.x - r; vertices[1].y = centerPt.y;
+      syncDimensionUI();
+      renderAll();
+      return;
+    }
+
+    if (t === 'sector') {
+      // おうぎ形：A/Bをドラッグして半径と中心角を変更
+      const dx = px - centerPt.x, dy = py - centerPt.y;
+      const rPx = Math.hypot(dx, dy);
+      state.dims.w = Math.round(clamp(rPx / UNIT, 2, 7) * 10) / 10;
+      const r = state.dims.w * UNIT;
+      // 真上(-π/2)を基準に対称な中心角を計算
+      let angleFromTop = Math.abs(Math.atan2(dx, -dy)); // 0 〜 π
+      let deg = clamp((angleFromTop * 2 * 180) / Math.PI, 20, 340);
+      state.dims.extra = Math.round(deg);
+      const rad = (state.dims.extra * Math.PI) / 180;
+      const a0 = -rad / 2 - Math.PI / 2;
+      const a1 = rad / 2 - Math.PI / 2;
+      vertices[0].x = centerPt.x + r * Math.cos(a0);
+      vertices[0].y = centerPt.y + r * Math.sin(a0);
+      vertices[1].x = centerPt.x + r * Math.cos(a1);
+      vertices[1].y = centerPt.y + r * Math.sin(a1);
+      syncDimensionUI();
+      renderAll();
+      return;
+    }
+  }
+
   window.addEventListener('pointermove', ev => {
     if (customDragging === null) return;
-    const p = svgCoords(ev);
-    const v = vertices[customDragging];
-    v.x = Math.max(40, Math.min(VIEW_W - 40, p.x));
-    v.y = Math.max(40, Math.min(VIEW_H - 40, p.y));
-    renderAll();
+    applyShapeDrag(customDragging, svgCoords(ev));
   });
   window.addEventListener('pointerup', () => { customDragging = null; });
 
@@ -800,7 +1058,7 @@
     '',
     '【出力JSONスキーマ】',
     '{',
-    '  "shapeType": "triangle" | "right_tri" | "rect" | "parallelogram" | "circle" | "sector",',
+    '  "shapeType": "triangle" | "right_tri" | "isosceles" | "equilateral" | "quad" | "rect" | "square" | "parallelogram" | "circle" | "sector",',
     '  "dimensions": { "width": 8, "height": 6, "radius": 5, "angle": 120 },',
     '  "innerLines": [ { "from": "点", "to": "点", "color": "#ef4444", "dashed": false } ],',
     '  "measurements": [ { "from": "点1", "to": "点2", "text": "例: 8 cm" } ],',
@@ -858,7 +1116,7 @@
 
   function applyAiResult(parsed, elapsedSec, speedMode) {
     if (state.isDrawLocked) setDrawLockMode(false, false);
-    const valid = ['triangle', 'right_tri', 'rect', 'parallelogram', 'circle', 'sector'];
+    const valid = ['triangle', 'right_tri', 'isosceles', 'equilateral', 'quad', 'rect', 'square', 'parallelogram', 'circle', 'sector'];
     const shape = valid.includes(parsed.shapeType) ? parsed.shapeType : 'triangle';
     document.querySelectorAll('.shape-btn').forEach(b => b.classList.toggle('active', b.dataset.shape === shape));
 

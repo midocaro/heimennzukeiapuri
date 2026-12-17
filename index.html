@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>平面図形 2Dシミュレーター v1.1</title>
+  <title>平面図形 2Dシミュレーター v1.2</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -12,7 +12,7 @@
   <header id="app-header">
     <div class="header-left">
       <span class="app-badge">平面図形</span>
-      <h1 class="app-title">2Dシミュレーター <span class="version-tag">v1.1</span></h1>
+      <h1 class="app-title">2Dシミュレーター <span class="version-tag">v1.2</span></h1>
     </div>
     <div class="header-right">
       <button type="button" id="btn-lock-draw" class="draw-lock-btn">✏️ 固定して手書き</button>
@@ -106,7 +106,7 @@
         <canvas id="draw-overlay-canvas" class="draw-overlay-canvas hidden"></canvas>
 
         <div id="guide-banner" class="guide-banner">
-          頂点の丸をドラッグして形を変えられます（v1.1 SVG・手書き対応）
+          頂点の丸をドラッグして形を変えられます（v1.2 SVG・手書き対応）
         </div>
 
         <div id="draw-toolbar" class="draw-toolbar hidden">
@@ -164,10 +164,14 @@
         <!-- 1. 基本図形の選択 -->
         <div class="control-card">
           <div class="card-header">1. 図形の種類を選ぶ</div>
-          <div class="shape-grid">
-            <button type="button" class="shape-btn active" data-shape="triangle">三角形</button>
+          <div class="shape-grid two-cols">
+            <button type="button" class="shape-btn active" data-shape="triangle">三角形（自由）</button>
             <button type="button" class="shape-btn" data-shape="right_tri">直角三角形</button>
+            <button type="button" class="shape-btn" data-shape="isosceles">二等辺三角形</button>
+            <button type="button" class="shape-btn" data-shape="equilateral">正三角形</button>
+            <button type="button" class="shape-btn" data-shape="quad">四角形（自由）</button>
             <button type="button" class="shape-btn" data-shape="rect">長方形</button>
+            <button type="button" class="shape-btn" data-shape="square">正方形</button>
             <button type="button" class="shape-btn" data-shape="parallelogram">平行四辺形</button>
             <button type="button" class="shape-btn" data-shape="circle">円</button>
             <button type="button" class="shape-btn" data-shape="sector">おうぎ形</button>
