@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>平面図形 2Dシミュレーター v1.1</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- 固定ヘッダー（zoom-container外） -->
+  <header id="app-header">
+    <div class="header-left">
+      <span class="app-badge">平面図形</span>
+      <h1 class="app-title">2Dシミュレーター <span class="version-tag">v1.1</span></h1>
+    </div>
+    <div class="header-right">
+      <button type="button" id="btn-lock-draw" class="draw-lock-btn">✏️ 固定して手書き</button>
+      <button type="button" id="btn-open-ai-header" class="ai-header-btn">✨ AIカメラ</button>
+      <span id="status-pill" class="status-pill">頂点移動・観察モード</span>
+      <button type="button" id="btn-sound" class="icon-btn" title="効果音オン/オフ">🔊</button>
+      <button type="button" id="btn-reset-view" class="header-btn">リセット</button>
+    </div>
+  </header>
+
+  <!-- AIカメラ用ファイル入力 -->
+  <input type="file" id="input-ai-camera" accept="image/*" capture="environment" class="hidden">
+
+  <!-- AIカメラ＆Gemini API設定モーダル（zoom-container外） -->
+  <div id="ai-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <span class="modal-title">✨ AIカメラ（平面図形 自動2D化）</span>
+        <button type="button" id="btn-close-ai-modal" class="modal-close-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="ai-feature-box">
+          <div class="ai-feature-title">Gemini APIキーを設定するとできること</div>
+          <ul class="ai-feature-list">
+            <li>📷 <strong>撮るだけで2D化：</strong>問題集の三角形・四角形・円・おうぎ形を自動再現</li>
+            <li>📏 <strong>実寸比で自動変形：</strong>底辺・高さ・半径・中心角などの比率を反映</li>
+            <li>📐 <strong>補助線・記号も再現：</strong>高さの垂線・対角線・長さ・角度・直角マークまで描画</li>
+            <li>💻 <strong>PCはコピペでOK：</strong>スクショをコピーして画面上で <code>Ctrl+V</code> するだけで即解析</li>
+          </ul>
+          <p class="ai-security-note">🔒 入力したAPIキーはこの端末のブラウザ内だけに保存されます（3D版のキーがあれば自動共有されます）。</p>
+        </div>
+
+        <div class="modal-field">
+          <label>解析スピード設定</label>
+          <div class="ai-speed-toggle" data-speed-group="modal">
+            <button type="button" class="ai-speed-btn active" data-speed="fast">⚡ 高速（標準・2〜4秒）</button>
+            <button type="button" class="ai-speed-btn" data-speed="accurate">🎯 高精度（複雑な図向け）</button>
+          </div>
+          <p class="ai-speed-note">※普段は「⚡高速」がおすすめです。ズレた場合も撮り直さずに高精度で再解析できます。</p>
+        </div>
+
+        <div class="modal-field">
+          <label for="input-gemini-key">自分の Gemini API キー</label>
+          <input type="password" id="input-gemini-key" placeholder="AIzaSy...（Google AI Studioで無料取得可能）" autocomplete="off">
+        </div>
+
+        <div class="modal-actions-stack">
+          <button type="button" id="btn-ai-launch-camera" class="ai-launch-btn">📷 カメラ撮影 / 画像を選んで2D化</button>
+          <button type="button" id="btn-ai-paste-clipboard" class="ai-paste-btn">📋 コピーした画像を貼り付けて2D化（PC向け）</button>
+          <div class="modal-sub-actions">
+            <button type="button" id="btn-ai-save-only" class="secondary-btn">キーだけ保存</button>
+            <button type="button" id="btn-ai-clear-key" class="secondary-btn">キーを消去</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- メインコンテンツ領域（すべて zoom-container 内に配置） -->
+  <div id="zoom-container">
+    <div class="workspace-grid">
+
+      <!-- 左側：2D SVGビュー＆ARトレース＆固定手書きエリア -->
+      <section id="viewport-panel" class="viewport-panel">
+        <div id="ar-bg-layer" class="ar-bg-layer hidden">
+          <img id="ar-bg-image" alt="平面図形トレース画像">
+        </div>
+
+        <div id="canvas-wrapper">
+          <svg id="svg-stage" viewBox="0 0 800 560" preserveAspectRatio="xMidYMid meet">
+            <defs>
+              <pattern id="grid-pattern" width="40" height="40" patternUnits="userSpaceOnUse">
+                <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+              </pattern>
+            </defs>
+            <g id="layer-grid">
+              <rect x="0" y="0" width="800" height="560" fill="url(#grid-pattern)" opacity="0.55"/>
+            </g>
+            <g id="layer-area-fill"></g>
+            <g id="layer-shape-fill"></g>
+            <g id="layer-edges"></g>
+            <g id="layer-inner"></g>
+            <g id="layer-marks"></g>
+            <g id="layer-annotations"></g>
+            <g id="layer-nodes"></g>
+            <g id="layer-vertices"></g>
+            <g id="layer-labels"></g>
+          </svg>
+        </div>
+
+        <canvas id="draw-overlay-canvas" class="draw-overlay-canvas hidden"></canvas>
+
+        <div id="guide-banner" class="guide-banner">
+          頂点の丸をドラッグして形を変えられます（v1.1 SVG・手書き対応）
+        </div>
+
+        <div id="draw-toolbar" class="draw-toolbar hidden">
+          <div class="draw-group">
+            <button type="button" class="draw-color-btn active" data-draw-color="#ef4444" style="background:#ef4444;" title="赤"></button>
+            <button type="button" class="draw-color-btn" data-draw-color="#2563eb" style="background:#2563eb;" title="青"></button>
+            <button type="button" class="draw-color-btn" data-draw-color="#0f172a" style="background:#0f172a;" title="黒"></button>
+            <button type="button" class="draw-color-btn" data-draw-color="#16a34a" style="background:#16a34a;" title="緑"></button>
+          </div>
+          <span class="draw-sep"></span>
+          <div class="draw-group">
+            <button type="button" class="draw-size-btn" data-draw-size="3">細</button>
+            <button type="button" class="draw-size-btn active" data-draw-size="6">中</button>
+            <button type="button" class="draw-size-btn" data-draw-size="11">太</button>
+          </div>
+          <span class="draw-sep"></span>
+          <div class="draw-group">
+            <button type="button" id="btn-draw-undo" class="draw-act-btn">1つ戻す</button>
+            <button type="button" id="btn-draw-clear" class="draw-act-btn">全消去</button>
+            <button type="button" id="btn-draw-unlock" class="draw-unlock-btn">🔓 固定解除</button>
+          </div>
+        </div>
+
+        <div id="ai-loading-overlay" class="ai-loading-overlay hidden">
+          <div class="ai-spinner"></div>
+          <div id="ai-loading-text" class="ai-loading-text">AIが平面図形の構造を解析中...</div>
+          <div id="ai-loading-sub" class="ai-loading-sub">⚡高速モードで読み取っています</div>
+        </div>
+
+        <div id="point-progress-hud" class="cut-progress-hud hidden">
+          <div id="point-hud-title" class="cut-hud-title">点を選択してください</div>
+          <div id="point-dots" class="cut-dots"></div>
+        </div>
+
+        <div id="area-hud" class="area-hud hidden">
+          <div id="area-hud-formula" class="area-hud-formula"></div>
+          <div id="area-hud-value" class="area-hud-value"></div>
+        </div>
+      </section>
+
+      <!-- 右側：コントロールパネル -->
+      <aside class="control-panel">
+
+        <!-- AIカメラ起動カード -->
+        <div class="control-card ai-promo-card">
+          <button type="button" id="btn-open-ai-panel" class="ai-panel-btn">✨ AIカメラ（写真・PCコピペで自動2D化）</button>
+          <div class="ai-speed-toggle compact" data-speed-group="panel">
+            <button type="button" class="ai-speed-btn active" data-speed="fast">⚡ 高速</button>
+            <button type="button" class="ai-speed-btn" data-speed="accurate">🎯 高精度</button>
+          </div>
+          <button type="button" id="btn-ai-reanalyze-accurate" class="ai-reanalyze-btn hidden">🎯 いまの写真を高精度で再解析</button>
+          <div id="ai-key-status" class="ai-key-status">APIキー未設定（クリックして設定・説明を見る）</div>
+        </div>
+
+        <!-- 1. 基本図形の選択 -->
+        <div class="control-card">
+          <div class="card-header">1. 図形の種類を選ぶ</div>
+          <div class="shape-grid">
+            <button type="button" class="shape-btn active" data-shape="triangle">三角形</button>
+            <button type="button" class="shape-btn" data-shape="right_tri">直角三角形</button>
+            <button type="button" class="shape-btn" data-shape="rect">長方形</button>
+            <button type="button" class="shape-btn" data-shape="parallelogram">平行四辺形</button>
+            <button type="button" class="shape-btn" data-shape="circle">円</button>
+            <button type="button" class="shape-btn" data-shape="sector">おうぎ形</button>
+          </div>
+          <div class="label-option-row">
+            <label class="toggle-row"><input type="checkbox" id="chk-labels" checked><span>記号</span></label>
+            <label class="toggle-row"><input type="checkbox" id="chk-annotations" checked><span>長さ・角</span></label>
+            <label class="toggle-row"><input type="checkbox" id="chk-grid" checked><span>方眼</span></label>
+          </div>
+
+          <!-- 図形サイズ比率コントロール -->
+          <div id="dim-panel" class="dim-panel">
+            <div class="dim-header">
+              <span class="dim-title">📐 サイズ比率（伸び縮み）</span>
+              <button type="button" id="btn-reset-dims" class="mini-link-btn">標準比に戻す</button>
+            </div>
+            <div id="dim-row-w" class="dim-row">
+              <div class="dim-label-line">
+                <span id="lbl-dim-w">底辺 / 横</span>
+                <span id="val-dim-w" class="dim-val">8</span>
+              </div>
+              <input type="range" id="slider-dim-w" min="1" max="20" step="0.5" value="8">
+            </div>
+            <div id="dim-row-h" class="dim-row">
+              <div class="dim-label-line">
+                <span id="lbl-dim-h">高さ / 縦</span>
+                <span id="val-dim-h" class="dim-val">6</span>
+              </div>
+              <input type="range" id="slider-dim-h" min="1" max="20" step="0.5" value="6">
+            </div>
+            <div id="dim-row-extra" class="dim-row">
+              <div class="dim-label-line">
+                <span id="lbl-dim-extra">頂点の横位置</span>
+                <span id="val-dim-extra" class="dim-val">0</span>
+              </div>
+              <input type="range" id="slider-dim-extra" min="-6" max="6" step="0.5" value="0">
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. 観察・学習ツール -->
+        <div class="control-card">
+          <div class="card-header">2. 学習ツール（タップ操作）</div>
+          <div class="tool-tabs four-cols">
+            <button type="button" class="tool-btn active" data-tool="move">👆 移動</button>
+            <button type="button" class="tool-btn" data-tool="inner">📏 補助線</button>
+            <button type="button" class="tool-btn" data-tool="mark">🖍️ 辺・記号</button>
+            <button type="button" class="tool-btn" data-tool="area">📐 面積</button>
+          </div>
+
+          <div id="subpanel-move" class="subpanel">
+            <p class="sub-desc">多角形の頂点（●）をドラッグすると、形や角度を自由に変えて観察できます。</p>
+            <label class="toggle-row"><input type="checkbox" id="chk-auto-measure"><span>変形に合わせて長さ・角を自動表示</span></label>
+          </div>
+
+          <div id="subpanel-inner" class="subpanel hidden">
+            <div class="inner-type-row">
+              <button type="button" class="inner-mode-btn active" data-inner="line">📏 2点で補助線</button>
+              <button type="button" class="inner-mode-btn" data-inner="triangle">🔺 3点で塗り</button>
+            </div>
+            <div class="node-legend-box">
+              <span class="legend-item"><i class="dot-v"></i>頂点</span>
+              <span class="legend-item"><i class="dot-m"></i>中点</span>
+              <span class="legend-item"><i class="dot-c"></i>中心</span>
+              <span class="legend-item"><i class="dot-r"></i>円周</span>
+            </div>
+            <div class="option-inline-row">
+              <div class="color-palette-row">
+                <span class="palette-label">色：</span>
+                <button type="button" class="swatch-btn active" data-color="#ef4444" style="background:#ef4444;"></button>
+                <button type="button" class="swatch-btn" data-color="#0284c7" style="background:#0284c7;"></button>
+                <button type="button" class="swatch-btn" data-color="#16a34a" style="background:#16a34a;"></button>
+                <button type="button" class="swatch-btn" data-color="#f59e0b" style="background:#f59e0b;"></button>
+              </div>
+              <button type="button" id="btn-line-style" class="mini-pill-btn">線: 実線</button>
+            </div>
+            <div class="ar-btn-row">
+              <button type="button" id="btn-undo-inner" class="secondary-btn">1つ戻す</button>
+              <button type="button" id="btn-clear-inner" class="secondary-btn">全消去</button>
+            </div>
+          </div>
+
+          <div id="subpanel-mark" class="subpanel hidden">
+            <p class="sub-desc">辺をタップして色分けや記号をつけられます。</p>
+            <div class="inner-type-row three-cols">
+              <button type="button" class="mark-mode-btn active" data-mark="color">色分け</button>
+              <button type="button" class="mark-mode-btn" data-mark="equal">＝ 等長</button>
+              <button type="button" class="mark-mode-btn" data-mark="parallel">∥ 平行</button>
+            </div>
+            <button type="button" id="btn-clear-marks" class="secondary-btn full-width">辺の色・記号をすべて戻す</button>
+          </div>
+
+          <div id="subpanel-area" class="subpanel hidden">
+            <p class="sub-desc">面積の公式・数値や、対角線による分割イメージを表示します。</p>
+            <label class="toggle-row" style="margin-bottom:6px;"><input type="checkbox" id="chk-area-hint" checked><span>底辺・高さ・半径の補助ガイド表示</span></label>
+            <button type="button" id="btn-clear-annotations" class="secondary-btn full-width">AIの長さ・角ラベルを消去</button>
+          </div>
+        </div>
+
+        <!-- 3. ARトレース（API不要） -->
+        <div class="control-card">
+          <div class="card-header">3. ARトレース（API不要・写真に重ねる）</div>
+          <label for="input-camera" class="camera-upload-btn">📷 プリントを背景に重ねる</label>
+          <input type="file" id="input-camera" accept="image/*" capture="environment" class="hidden">
+          <div id="ar-controls" class="ar-controls hidden">
+            <div class="ar-btn-row">
+              <button type="button" id="btn-toggle-ar" class="primary-small-btn">写真を隠す</button>
+              <button type="button" id="btn-remove-ar" class="danger-small-btn">画像削除</button>
+            </div>
+            <div class="slider-group">
+              <div class="slider-label"><span>写真の濃さ</span><span id="val-ar-opacity">45%</span></div>
+              <input type="range" id="slider-ar-opacity" min="10" max="90" value="45">
+            </div>
+            <div class="slider-group">
+              <div class="slider-label"><span>写真の拡大率</span><span id="val-ar-scale">100%</span></div>
+              <input type="range" id="slider-ar-scale" min="50" max="200" value="100">
+            </div>
+            <div class="slider-group">
+              <div class="slider-label"><span>位置（横 / 縦）</span><button type="button" id="btn-ar-center" class="mini-link-btn">中央に戻す</button></div>
+              <div class="dual-sliders">
+                <input type="range" id="slider-ar-x" min="-200" max="200" value="0">
+                <input type="range" id="slider-ar-y" min="-200" max="200" value="0">
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </aside>
+    </div>
+  </div>
+
+  <!-- 固定フッターリンクバナー（zoom-container外） -->
+  <footer id="app-footer">
+    <a href="https://sites.google.com/view/k-system-lab/ホーム" target="_blank" rel="noopener noreferrer">
+      K-System Lab | Educational Tools &amp; System Solutions
+    </a>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1034 @@
+(() => {
+  'use strict';
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const VIEW_W = 800, VIEW_H = 560;
+  const CX = 400, CY = 285;
+  const UNIT = 34; // 1cm相当の基準ピクセル
+
+  // 1. 安全ストレージ＆効果音
+  const memoryStorage = {};
+  const SafeStorage = {
+    get(key, fallback) {
+      try { const v = window.localStorage.getItem(key); return v !== null ? v : fallback; }
+      catch (e) { return Object.prototype.hasOwnProperty.call(memoryStorage, key) ? memoryStorage[key] : fallback; }
+    },
+    set(key, val) {
+      memoryStorage[key] = String(val);
+      try { window.localStorage.setItem(key, String(val)); } catch (e) {}
+    },
+    remove(key) {
+      delete memoryStorage[key];
+      try { window.localStorage.removeItem(key); } catch (e) {}
+    }
+  };
+
+  function getSharedApiKey() {
+    const k = SafeStorage.get('ksystem_gemini_key', '').trim();
+    if (k) return k;
+    return SafeStorage.get('solid3d_gemini_key', '').trim();
+  }
+  function setSharedApiKey(val) {
+    const clean = String(val || '').trim();
+    if (clean) {
+      SafeStorage.set('ksystem_gemini_key', clean);
+    } else {
+      SafeStorage.remove('ksystem_gemini_key');
+    }
+  }
+
+  class SoundFX {
+    constructor() { this.enabled = SafeStorage.get('plane2d_sound', '1') === '1'; this.ctx = null; }
+    ensure() {
+      if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
+        this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+    }
+    tone(freq, type, dur, vol = 0.12, delay = 0) {
+      if (!this.enabled) return;
+      try {
+        this.ensure(); if (!this.ctx) return;
+        const t = this.ctx.currentTime + delay;
+        const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+        osc.type = type; osc.frequency.setValueAtTime(freq, t);
+        g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        osc.connect(g); g.connect(this.ctx.destination); osc.start(t); osc.stop(t + dur);
+      } catch (e) {}
+    }
+    tap() { this.tone(620, 'sine', 0.08, 0.1); }
+    select() { this.tone(780, 'triangle', 0.12, 0.12); }
+    success() { this.tone(523.25, 'sine', 0.14, 0.12, 0); this.tone(659.25, 'sine', 0.14, 0.12, 0.08); this.tone(783.99, 'sine', 0.24, 0.14, 0.16); }
+    error() { this.tone(220, 'sawtooth', 0.18, 0.1, 0); this.tone(180, 'sawtooth', 0.22, 0.1, 0.1); }
+  }
+  const sfx = new SoundFX();
+
+  function el(tag, attrs = {}, textContent = null) {
+    const node = document.createElementNS(SVG_NS, tag);
+    Object.keys(attrs).forEach(k => node.setAttribute(k, String(attrs[k])));
+    if (textContent !== null) node.textContent = textContent;
+    return node;
+  }
+  function clearEl(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+
+  // 2. DOM要素
+  const wrapper = document.getElementById('canvas-wrapper');
+  const viewportPanel = document.getElementById('viewport-panel');
+  const svgStage = document.getElementById('svg-stage');
+  const layerGrid = document.getElementById('layer-grid');
+  const layerAreaFill = document.getElementById('layer-area-fill');
+  const layerShapeFill = document.getElementById('layer-shape-fill');
+  const layerEdges = document.getElementById('layer-edges');
+  const layerInner = document.getElementById('layer-inner');
+  const layerMarks = document.getElementById('layer-marks');
+  const layerAnnotations = document.getElementById('layer-annotations');
+  const layerNodes = document.getElementById('layer-nodes');
+  const layerVertices = document.getElementById('layer-vertices');
+  const layerLabels = document.getElementById('layer-labels');
+
+  const statusPill = document.getElementById('status-pill');
+  const guideBanner = document.getElementById('guide-banner');
+  const areaHud = document.getElementById('area-hud');
+  const areaHudFormula = document.getElementById('area-hud-formula');
+  const areaHudValue = document.getElementById('area-hud-value');
+  const btnSound = document.getElementById('btn-sound');
+
+  const aiModal = document.getElementById('ai-modal');
+  const inputGeminiKey = document.getElementById('input-gemini-key');
+  const inputAiCamera = document.getElementById('input-ai-camera');
+  const aiLoadingOverlay = document.getElementById('ai-loading-overlay');
+  const aiLoadingSub = document.getElementById('ai-loading-sub');
+  const aiKeyStatus = document.getElementById('ai-key-status');
+  const btnReanalyzeAccurate = document.getElementById('btn-ai-reanalyze-accurate');
+
+  const btnLockDraw = document.getElementById('btn-lock-draw');
+  const drawCanvas = document.getElementById('draw-overlay-canvas');
+  const drawCtx = drawCanvas ? drawCanvas.getContext('2d') : null;
+  const drawToolbar = document.getElementById('draw-toolbar');
+
+  const dimRowW = document.getElementById('dim-row-w');
+  const dimRowH = document.getElementById('dim-row-h');
+  const dimRowExtra = document.getElementById('dim-row-extra');
+  const lblDimW = document.getElementById('lbl-dim-w');
+  const lblDimH = document.getElementById('lbl-dim-h');
+  const lblDimExtra = document.getElementById('lbl-dim-extra');
+  const valDimW = document.getElementById('val-dim-w');
+  const valDimH = document.getElementById('val-dim-h');
+  const valDimExtra = document.getElementById('val-dim-extra');
+  const sliderDimW = document.getElementById('slider-dim-w');
+  const sliderDimH = document.getElementById('slider-dim-h');
+  const sliderDimExtra = document.getElementById('slider-dim-extra');
+
+  const inputCamera = document.getElementById('input-camera');
+  const arBgLayer = document.getElementById('ar-bg-layer');
+  const arBgImage = document.getElementById('ar-bg-image');
+  const arControls = document.getElementById('ar-controls');
+
+  const DEFAULT_DIMS = {
+    triangle:      { w: 8, h: 6, extra: -1 },
+    right_tri:     { w: 8, h: 6, extra: 0 },
+    rect:          { w: 9, h: 5, extra: 0 },
+    parallelogram: { w: 8, h: 5, extra: 2.5 },
+    circle:        { w: 5, h: 5, extra: 0 },
+    sector:        { w: 6, h: 6, extra: 120 }
+  };
+
+  const TOOL_STATUS_MAP = {
+    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v1.1 SVG・手書き対応）'],
+    inner: ['補助線・塗りモード', '頂点・中点・中心・円周の丸（●）をタップして線を引く／塗る'],
+    mark:  ['辺の色分け・記号モード', '辺をタップして色分け・等長（＝）・平行（∥）記号を切替'],
+    area:  ['面積・分割モード', '公式・計算結果と高さガイドを表示中（スライダー変更に連動）']
+  };
+
+  const EDGE_COLORS = ['#0f172a', '#ef4444', '#2563eb', '#16a34a'];
+
+  const state = {
+    shapeType: 'triangle',
+    toolMode: 'move',
+    innerSubMode: 'line',
+    innerColor: '#ef4444',
+    innerDashed: false,
+    markMode: 'color',
+    showLabels: true,
+    showAnnotations: true,
+    showGrid: true,
+    showAreaHint: true,
+    autoMeasure: false,
+    dims: { w: 8, h: 6, extra: -1 },
+    aiSpeedMode: SafeStorage.get('plane2d_ai_speed_mode', 'fast') === 'accurate' ? 'accurate' : 'fast',
+    isDrawLocked: false,
+    drawColor: '#ef4444',
+    drawSize: 6,
+    arVisible: true
+  };
+
+  // 図形データ
+  let vertices = []; // [{ label, x, y, draggable }]
+  let edges = [];    // [{ i1, i2, colorIdx, mark: 'none'|'equal'|'parallel' }]
+  let centerPt = null; // 円・おうぎ形の中心
+  let innerItems = []; // [{ kind: 'line'|'triangle', pts: [token], color, dashed }]
+  let selectedSnap = [];
+  let aiMeasurements = []; // [{ from, to, text }]
+  let aiAngles = [];       // [{ p1, vertex, p2, text }]
+  let lastAiImageFile = null;
+  let customDragging = null;
+  let drawStrokes = [], activeStroke = null, activePointerId = null, savedBannerBeforeDraw = '';
+
+  // 3. 手書きオーバーレイ
+  function resizeDrawCanvas() {
+    if (!drawCanvas || !drawCtx) return;
+    const rect = wrapper.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    drawCanvas.width = Math.round(Math.max(rect.width, 1) * dpr);
+    drawCanvas.height = Math.round(Math.max(rect.height, 1) * dpr);
+    drawCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    redrawAllStrokes();
+  }
+  function renderStrokeSegment(stroke, fromIdx) {
+    if (!drawCtx || !stroke.points.length) return;
+    const pts = stroke.points;
+    drawCtx.lineCap = 'round'; drawCtx.lineJoin = 'round';
+    drawCtx.strokeStyle = stroke.color; drawCtx.fillStyle = stroke.color;
+    drawCtx.lineWidth = stroke.size;
+    if (pts.length === 1) {
+      drawCtx.beginPath(); drawCtx.arc(pts[0].x, pts[0].y, stroke.size * 0.5, 0, Math.PI * 2); drawCtx.fill(); return;
+    }
+    drawCtx.beginPath();
+    const start = Math.max(1, fromIdx);
+    drawCtx.moveTo(pts[start - 1].x, pts[start - 1].y);
+    for (let i = start; i < pts.length; i++) drawCtx.lineTo(pts[i].x, pts[i].y);
+    drawCtx.stroke();
+  }
+  function redrawAllStrokes() {
+    if (!drawCtx || !drawCanvas) return;
+    drawCtx.save(); drawCtx.setTransform(1, 0, 0, 1, 0, 0);
+    drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height); drawCtx.restore();
+    drawStrokes.forEach(st => renderStrokeSegment(st, 1));
+  }
+  function clearAllDrawings() {
+    drawStrokes = []; activeStroke = null; activePointerId = null;
+    if (drawCtx && drawCanvas) {
+      drawCtx.save(); drawCtx.setTransform(1, 0, 0, 1, 0, 0);
+      drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height); drawCtx.restore();
+    }
+  }
+  function setDrawLockMode(enabled, playSound = true) {
+    const next = Boolean(enabled);
+    if (state.isDrawLocked === next) return;
+    state.isDrawLocked = next;
+    if (next) {
+      savedBannerBeforeDraw = guideBanner.textContent;
+      wrapper.style.pointerEvents = 'none';
+      drawCanvas.classList.remove('hidden'); resizeDrawCanvas();
+      drawToolbar.classList.remove('hidden');
+      viewportPanel.classList.add('draw-locked');
+      btnLockDraw.classList.add('active'); btnLockDraw.textContent = '🔓 固定解除';
+      statusPill.textContent = '✏️ 固定・手書き中';
+      guideBanner.textContent = '✏️ 図形固定中：指・ペンで自由に書き込めます（解除すると手書きは消去されます）';
+      if (playSound) sfx.select();
+    } else {
+      clearAllDrawings();
+      drawCanvas.classList.add('hidden');
+      drawToolbar.classList.add('hidden');
+      viewportPanel.classList.remove('draw-locked');
+      btnLockDraw.classList.remove('active'); btnLockDraw.textContent = '✏️ 固定して手書き';
+      wrapper.style.pointerEvents = '';
+      statusPill.textContent = TOOL_STATUS_MAP[state.toolMode][0];
+      guideBanner.textContent = savedBannerBeforeDraw || TOOL_STATUS_MAP[state.toolMode][1];
+      if (playSound) sfx.tap();
+    }
+  }
+  function getDrawPos(e) {
+    const rect = drawCanvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+  drawCanvas.addEventListener('pointerdown', e => {
+    if (!state.isDrawLocked || activePointerId !== null) return;
+    e.preventDefault(); activePointerId = e.pointerId;
+    try { drawCanvas.setPointerCapture(e.pointerId); } catch (err) {}
+    activeStroke = { color: state.drawColor, size: state.drawSize, points: [getDrawPos(e)] };
+    drawStrokes.push(activeStroke); renderStrokeSegment(activeStroke, 0);
+  });
+  drawCanvas.addEventListener('pointermove', e => {
+    if (!state.isDrawLocked || !activeStroke || e.pointerId !== activePointerId) return;
+    e.preventDefault();
+    const pt = getDrawPos(e), prev = activeStroke.points[activeStroke.points.length - 1];
+    if (Math.hypot(pt.x - prev.x, pt.y - prev.y) < 1.5) return;
+    activeStroke.points.push(pt); renderStrokeSegment(activeStroke, activeStroke.points.length - 1);
+  });
+  const endDraw = e => {
+    if (activePointerId === null || e.pointerId !== activePointerId) return;
+    try { drawCanvas.releasePointerCapture(e.pointerId); } catch (err) {}
+    activeStroke = null; activePointerId = null;
+  };
+  drawCanvas.addEventListener('pointerup', endDraw);
+  drawCanvas.addEventListener('pointercancel', endDraw);
+
+  btnLockDraw.addEventListener('click', () => setDrawLockMode(!state.isDrawLocked, true));
+  document.getElementById('btn-draw-unlock').addEventListener('click', () => setDrawLockMode(false, true));
+  document.getElementById('btn-draw-undo').addEventListener('click', () => {
+    if (drawStrokes.length) { drawStrokes.pop(); redrawAllStrokes(); sfx.tap(); }
+  });
+  document.getElementById('btn-draw-clear').addEventListener('click', () => { clearAllDrawings(); sfx.tap(); });
+  document.querySelectorAll('.draw-color-btn').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('.draw-color-btn').forEach(x => x.classList.remove('active'));
+    btn.classList.add('active'); state.drawColor = btn.dataset.drawColor; sfx.tap();
+  }));
+  document.querySelectorAll('.draw-size-btn').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('.draw-size-btn').forEach(x => x.classList.remove('active'));
+    btn.classList.add('active'); state.drawSize = Number(btn.dataset.drawSize) || 6; sfx.tap();
+  }));
+
+  // 4. 図形構築・UI同期
+  function fmtNum(v) {
+    const n = Number(v);
+    if (!isFinite(n)) return '0';
+    return Math.abs(n - Math.round(n)) < 0.05 ? String(Math.round(n)) : n.toFixed(1);
+  }
+
+  function syncDimensionUI() {
+    const t = state.shapeType;
+    dimRowH.classList.remove('hidden');
+    dimRowExtra.classList.remove('hidden');
+    if (t === 'triangle') {
+      lblDimW.textContent = '底辺 BC'; lblDimH.textContent = '高さ'; lblDimExtra.textContent = '頂点Aの横ズレ';
+      sliderDimW.min = 2; sliderDimW.max = 16; sliderDimW.step = 0.5;
+      sliderDimH.min = 2; sliderDimH.max = 12; sliderDimH.step = 0.5;
+      sliderDimExtra.min = -6; sliderDimExtra.max = 6; sliderDimExtra.step = 0.5;
+    } else if (t === 'right_tri') {
+      lblDimW.textContent = '底辺 BC'; lblDimH.textContent = '高さ AB';
+      dimRowExtra.classList.add('hidden');
+      sliderDimW.min = 2; sliderDimW.max = 16; sliderDimW.step = 0.5;
+      sliderDimH.min = 2; sliderDimH.max = 12; sliderDimH.step = 0.5;
+    } else if (t === 'rect') {
+      lblDimW.textContent = '横 BC'; lblDimH.textContent = '縦 AB';
+      dimRowExtra.classList.add('hidden');
+      sliderDimW.min = 2; sliderDimW.max = 16; sliderDimW.step = 0.5;
+      sliderDimH.min = 2; sliderDimH.max = 12; sliderDimH.step = 0.5;
+    } else if (t === 'parallelogram') {
+      lblDimW.textContent = '底辺 BC'; lblDimH.textContent = '高さ'; lblDimExtra.textContent = '傾き（横ズレ）';
+      sliderDimW.min = 2; sliderDimW.max = 14; sliderDimW.step = 0.5;
+      sliderDimH.min = 2; sliderDimH.max = 11; sliderDimH.step = 0.5;
+      sliderDimExtra.min = -5; sliderDimExtra.max = 5; sliderDimExtra.step = 0.5;
+    } else if (t === 'circle') {
+      lblDimW.textContent = '半径 r';
+      dimRowH.classList.add('hidden');
+      dimRowExtra.classList.add('hidden');
+      sliderDimW.min = 2; sliderDimW.max = 7; sliderDimW.step = 0.5;
+    } else if (t === 'sector') {
+      lblDimW.textContent = '半径 r';
+      dimRowH.classList.add('hidden');
+      lblDimExtra.textContent = '中心角（°）';
+      sliderDimW.min = 2; sliderDimW.max = 7; sliderDimW.step = 0.5;
+      sliderDimExtra.min = 30; sliderDimExtra.max = 330; sliderDimExtra.step = 5;
+    }
+    sliderDimW.value = String(state.dims.w); valDimW.textContent = fmtNum(state.dims.w);
+    sliderDimH.value = String(state.dims.h); valDimH.textContent = fmtNum(state.dims.h);
+    sliderDimExtra.value = String(state.dims.extra); valDimExtra.textContent = t === 'sector' ? (Math.round(state.dims.extra) + '°') : fmtNum(state.dims.extra);
+  }
+
+  function buildShapeGeometry(type, preserveOverlays = false) {
+    state.shapeType = type;
+    if (!preserveOverlays) {
+      innerItems = [];
+      aiMeasurements = [];
+      aiAngles = [];
+    }
+    selectedSnap = [];
+    centerPt = null;
+    const { w, h, extra } = state.dims;
+    const hw = (w * UNIT) / 2, hh = (h * UNIT) / 2;
+
+    if (type === 'triangle') {
+      vertices = [
+        { label: 'A', x: CX + extra * UNIT, y: CY - hh, draggable: true },
+        { label: 'B', x: CX - hw, y: CY + hh, draggable: true },
+        { label: 'C', x: CX + hw, y: CY + hh, draggable: true }
+      ];
+      edges = [{ i1: 0, i2: 1, colorIdx: 0, mark: 'none' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'none' }, { i1: 2, i2: 0, colorIdx: 0, mark: 'none' }];
+    } else if (type === 'right_tri') {
+      vertices = [
+        { label: 'A', x: CX - hw, y: CY - hh, draggable: true },
+        { label: 'B', x: CX - hw, y: CY + hh, draggable: true },
+        { label: 'C', x: CX + hw, y: CY + hh, draggable: true }
+      ];
+      edges = [{ i1: 0, i2: 1, colorIdx: 0, mark: 'none' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'none' }, { i1: 2, i2: 0, colorIdx: 0, mark: 'none' }];
+    } else if (type === 'rect') {
+      vertices = [
+        { label: 'A', x: CX - hw, y: CY - hh, draggable: true },
+        { label: 'D', x: CX + hw, y: CY - hh, draggable: true },
+        { label: 'C', x: CX + hw, y: CY + hh, draggable: true },
+        { label: 'B', x: CX - hw, y: CY + hh, draggable: true }
+      ];
+      edges = [
+        { i1: 0, i2: 1, colorIdx: 0, mark: 'none' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'none' },
+        { i1: 2, i2: 3, colorIdx: 0, mark: 'none' }, { i1: 3, i2: 0, colorIdx: 0, mark: 'none' }
+      ];
+    } else if (type === 'parallelogram') {
+      const sk = extra * UNIT;
+      vertices = [
+        { label: 'A', x: CX - hw + sk * 0.5, y: CY - hh, draggable: true },
+        { label: 'D', x: CX + hw + sk * 0.5, y: CY - hh, draggable: true },
+        { label: 'C', x: CX + hw - sk * 0.5, y: CY + hh, draggable: true },
+        { label: 'B', x: CX - hw - sk * 0.5, y: CY + hh, draggable: true }
+      ];
+      edges = [
+        { i1: 0, i2: 1, colorIdx: 0, mark: 'parallel' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'none' },
+        { i1: 2, i2: 3, colorIdx: 0, mark: 'parallel' }, { i1: 3, i2: 0, colorIdx: 0, mark: 'none' }
+      ];
+    } else if (type === 'circle') {
+      const r = w * UNIT;
+      centerPt = { label: 'O', x: CX, y: CY };
+      vertices = [
+        { label: 'A', x: CX + r, y: CY, draggable: false },
+        { label: 'B', x: CX - r, y: CY, draggable: false }
+      ];
+      edges = [];
+    } else if (type === 'sector') {
+      const r = w * UNIT;
+      const deg = Math.max(20, Math.min(340, extra));
+      const rad = (deg * Math.PI) / 180;
+      const a0 = -rad / 2 - Math.PI / 2;
+      const a1 = rad / 2 - Math.PI / 2;
+      centerPt = { label: 'O', x: CX, y: CY + r * 0.28 };
+      vertices = [
+        { label: 'A', x: centerPt.x + r * Math.cos(a0), y: centerPt.y + r * Math.sin(a0), draggable: false },
+        { label: 'B', x: centerPt.x + r * Math.cos(a1), y: centerPt.y + r * Math.sin(a1), draggable: false }
+      ];
+      edges = [];
+    }
+
+    syncDimensionUI();
+    renderAll();
+  }
+
+  function getSnapPoints() {
+    const pts = [];
+    vertices.forEach((v, idx) => pts.push({ token: v.label, x: v.x, y: v.y, kind: 'vertex', idx }));
+    if (centerPt) pts.push({ token: centerPt.label, x: centerPt.x, y: centerPt.y, kind: 'center' });
+    if (state.shapeType === 'circle') {
+      const r = state.dims.w * UNIT;
+      for (let i = 0; i < 8; i++) {
+        const th = (i / 8) * Math.PI * 2;
+        const x = centerPt.x + r * Math.cos(th), y = centerPt.y + r * Math.sin(th);
+        if (!pts.some(p => Math.hypot(p.x - x, p.y - y) < 8)) {
+          pts.push({ token: 'C' + i, x, y, kind: 'circle' });
+        }
+      }
+    } else if (state.shapeType === 'sector') {
+      const r = state.dims.w * UNIT;
+      const deg = Math.max(20, Math.min(340, state.dims.extra));
+      const rad = (deg * Math.PI) / 180;
+      const aMid = -Math.PI / 2;
+      pts.push({ token: 'ARC_MID', x: centerPt.x + r * Math.cos(aMid), y: centerPt.y + r * Math.sin(aMid), kind: 'circle' });
+      pts.push({ token: 'MID_OA', x: (centerPt.x + vertices[0].x) / 2, y: (centerPt.y + vertices[0].y) / 2, kind: 'mid' });
+      pts.push({ token: 'MID_OB', x: (centerPt.x + vertices[1].x) / 2, y: (centerPt.y + vertices[1].y) / 2, kind: 'mid' });
+    } else {
+      edges.forEach(e => {
+        const p1 = vertices[e.i1], p2 = vertices[e.i2];
+        pts.push({ token: 'MID_' + p1.label + p2.label, x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2, kind: 'mid' });
+      });
+      if (vertices.length >= 3) {
+        const mx = vertices.reduce((s, v) => s + v.x, 0) / vertices.length;
+        const my = vertices.reduce((s, v) => s + v.y, 0) / vertices.length;
+        pts.push({ token: 'CENTER', x: mx, y: my, kind: 'center' });
+      }
+    }
+    return pts;
+  }
+
+  function resolvePoint(tok) {
+    if (!tok) return null;
+    const key = String(tok).trim().toUpperCase().replace(/^(?:頂点|点)\s*/, '');
+    if (centerPt && key === centerPt.label.toUpperCase()) return centerPt;
+    const v = vertices.find(p => p.label.toUpperCase() === key);
+    if (v) return v;
+    const snaps = getSnapPoints();
+    const s = snaps.find(p => p.token.toUpperCase() === key);
+    if (s) return s;
+    const mm = key.match(/^(?:MID|M)[_-]?([A-Z])([A-Z])$/);
+    if (mm) {
+      const p1 = resolvePoint(mm[1]), p2 = resolvePoint(mm[2]);
+      if (p1 && p2) return { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+    }
+    return null;
+  }
+
+  function drawPillLabel(parent, x, y, text, bg = '#ffffff', border = '#0284c7', color = '#0f172a') {
+    const str = String(text);
+    const w = Math.max(46, str.length * 10 + 18);
+    const g = el('g');
+    g.appendChild(el('rect', { x: x - w / 2, y: y - 13, width: w, height: 26, rx: 13, fill: bg, stroke: border, 'stroke-width': 2 }));
+    g.appendChild(el('text', { x, y: y + 1, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: color, 'font-size': 13, 'font-weight': '700' }, str));
+    parent.appendChild(g);
+  }
+
+  function drawAngleMark(parent, p1, v, p2, labelText) {
+    if (!p1 || !v || !p2) return;
+    const d1x = p1.x - v.x, d1y = p1.y - v.y, l1 = Math.hypot(d1x, d1y) || 1;
+    const d2x = p2.x - v.x, d2y = p2.y - v.y, l2 = Math.hypot(d2x, d2y) || 1;
+    const u1x = d1x / l1, u1y = d1y / l1, u2x = d2x / l2, u2y = d2y / l2;
+    const isRight = /90|直角/.test(String(labelText || ''));
+    if (isRight) {
+      const sz = 18;
+      const ax = v.x + u1x * sz, ay = v.y + u1y * sz;
+      const cx = v.x + u2x * sz, cy = v.y + u2y * sz;
+      const bx = v.x + (u1x + u2x) * sz, by = v.y + (u1y + u2y) * sz;
+      parent.appendChild(el('polygon', { points: `${v.x},${v.y} ${ax},${ay} ${bx},${by} ${cx},${cy}`, fill: 'rgba(239,68,68,0.2)', stroke: '#ef4444', 'stroke-width': 2 }));
+    } else {
+      const r = 28;
+      const ax = v.x + u1x * r, ay = v.y + u1y * r;
+      const bx = v.x + u2x * r, by = v.y + u2y * r;
+      const cross = u1x * u2y - u1y * u2x;
+      const sweep = cross >= 0 ? 1 : 0;
+      parent.appendChild(el('path', { d: `M ${ax} ${ay} A ${r} ${r} 0 0 ${sweep} ${bx} ${by}`, fill: 'none', stroke: '#ea580c', 'stroke-width': 2.5 }));
+    }
+    if (labelText && !isRight) {
+      let bx = u1x + u2x, by = u1y + u2y;
+      const bl = Math.hypot(bx, by) || 1;
+      bx /= bl; by /= bl;
+      drawPillLabel(parent, v.x + bx * 46, v.y + by * 46, labelText, '#fef3c7', '#ea580c', '#9a3412');
+    }
+  }
+
+  function renderAll() {
+    clearEl(layerAreaFill); clearEl(layerShapeFill); clearEl(layerEdges);
+    clearEl(layerInner); clearEl(layerMarks); clearEl(layerAnnotations);
+    clearEl(layerNodes); clearEl(layerVertices); clearEl(layerLabels);
+
+    layerGrid.style.display = state.showGrid ? '' : 'none';
+
+    const t = state.shapeType;
+    // 1. 図形本体＆塗り
+    if (t === 'circle') {
+      const r = state.dims.w * UNIT;
+      layerShapeFill.appendChild(el('circle', { cx: centerPt.x, cy: centerPt.y, r, fill: 'rgba(56,189,248,0.16)', stroke: '#0f172a', 'stroke-width': 3 }));
+      if (state.toolMode === 'area' && state.showAreaHint) {
+        layerAreaFill.appendChild(el('line', { x1: centerPt.x, y1: centerPt.y, x2: vertices[0].x, y2: vertices[0].y, stroke: '#16a34a', 'stroke-width': 2.5, 'stroke-dasharray': '6 4' }));
+      }
+    } else if (t === 'sector') {
+      const r = state.dims.w * UNIT;
+      const deg = Math.max(20, Math.min(340, state.dims.extra));
+      const largeArc = deg > 180 ? 1 : 0;
+      const d = `M ${centerPt.x} ${centerPt.y} L ${vertices[0].x} ${vertices[0].y} A ${r} ${r} 0 ${largeArc} 1 ${vertices[1].x} ${vertices[1].y} Z`;
+      layerShapeFill.appendChild(el('path', { d, fill: 'rgba(56,189,248,0.2)', stroke: '#0f172a', 'stroke-width': 3 }));
+      if (state.showAnnotations) {
+        drawAngleMark(layerAnnotations, vertices[0], centerPt, vertices[1], Math.round(deg) + '°');
+      }
+    } else {
+      const ptsStr = vertices.map(v => `${v.x},${v.y}`).join(' ');
+      layerShapeFill.appendChild(el('polygon', { points: ptsStr, fill: 'rgba(56,189,248,0.16)', stroke: 'none' }));
+      if (t === 'right_tri' && state.showAnnotations) {
+        drawAngleMark(layerAnnotations, vertices[0], vertices[1], vertices[2], '90°');
+      }
+      // 面積モードの補助線
+      if (state.toolMode === 'area' && state.showAreaHint) {
+        if (t === 'triangle' || t === 'parallelogram') {
+          const topP = vertices[0];
+          const baseY = t === 'triangle' ? vertices[1].y : vertices[2].y;
+          layerAreaFill.appendChild(el('line', { x1: topP.x, y1: topP.y, x2: topP.x, y2: baseY, stroke: '#16a34a', 'stroke-width': 2.5, 'stroke-dasharray': '6 4' }));
+          const foot = { x: topP.x, y: baseY };
+          drawAngleMark(layerAreaFill, topP, foot, { x: topP.x + 20, y: baseY }, '90°');
+        }
+      }
+      // 辺＆記号
+      edges.forEach((e, idx) => {
+        const p1 = vertices[e.i1], p2 = vertices[e.i2];
+        const col = EDGE_COLORS[e.colorIdx % EDGE_COLORS.length];
+        const sw = e.colorIdx > 0 ? 5.5 : 3;
+        layerEdges.appendChild(el('line', { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, stroke: col, 'stroke-width': sw, 'stroke-linecap': 'round' }));
+        if (state.toolMode === 'mark') {
+          const hit = el('line', { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, class: 'edge-hit' });
+          hit.addEventListener('click', () => {
+            if (state.markMode === 'color') e.colorIdx = (e.colorIdx + 1) % EDGE_COLORS.length;
+            else if (state.markMode === 'equal') e.mark = e.mark === 'equal' ? 'none' : 'equal';
+            else if (state.markMode === 'parallel') e.mark = e.mark === 'parallel' ? 'none' : 'parallel';
+            sfx.select(); renderAll();
+          });
+          layerEdges.appendChild(hit);
+        }
+        // 等長・平行マーク
+        if (e.mark !== 'none') {
+          const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+          const dx = p2.x - p1.x, dy = p2.y - p1.y, len = Math.hypot(dx, dy) || 1;
+          const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
+          if (e.mark === 'equal') {
+            [-4, 4].forEach(off => {
+              const cx = mx + ux * off, cy = my + uy * off;
+              layerMarks.appendChild(el('line', { x1: cx - nx * 8, y1: cy - ny * 8, x2: cx + nx * 8, y2: cy + ny * 8, stroke: '#ef4444', 'stroke-width': 2.5 }));
+            });
+          } else if (e.mark === 'parallel') {
+            const p = `${mx - ux * 6 - nx * 6},${my - uy * 6 - ny * 6} ${mx + ux * 6},${my + uy * 6} ${mx - ux * 6 + nx * 6},${my - uy * 6 + ny * 6}`;
+            layerMarks.appendChild(el('polyline', { points: p, fill: 'none', stroke: '#0284c7', 'stroke-width': 2.5 }));
+          }
+        }
+        // 自動計測表示
+        if (state.autoMeasure && state.showAnnotations) {
+          const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+          const lenCm = Math.hypot(p2.x - p1.x, p2.y - p1.y) / UNIT;
+          drawPillLabel(layerAnnotations, mx, my - 12, fmtNum(lenCm) + 'cm', 'rgba(255,255,255,0.92)', '#64748b', '#0f172a');
+        }
+      });
+    }
+
+    // 2. ユーザーが引いた補助線・塗り
+    innerItems.forEach(item => {
+      if (item.kind === 'line') {
+        const p1 = resolvePoint(item.pts[0]), p2 = resolvePoint(item.pts[1]);
+        if (!p1 || !p2) return;
+        const attrs = { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, stroke: item.color, 'stroke-width': 3.5, 'stroke-linecap': 'round' };
+        if (item.dashed) attrs['stroke-dasharray'] = '8 6';
+        layerInner.appendChild(el('line', attrs));
+      } else if (item.kind === 'triangle') {
+        const ps = item.pts.map(resolvePoint);
+        if (ps.some(p => !p)) return;
+        layerInner.appendChild(el('polygon', { points: ps.map(p => `${p.x},${p.y}`).join(' '), fill: item.color, 'fill-opacity': '0.32', stroke: item.color, 'stroke-width': 2.5 }));
+      }
+    });
+
+    // 3. AI長さ・角度
+    if (state.showAnnotations) {
+      aiMeasurements.forEach(m => {
+        const p1 = resolvePoint(m.from), p2 = resolvePoint(m.to);
+        if (p1 && p2) {
+          drawPillLabel(layerAnnotations, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2, m.text);
+        }
+      });
+      aiAngles.forEach(a => {
+        drawAngleMark(layerAnnotations, resolvePoint(a.p1), resolvePoint(a.vertex), resolvePoint(a.p2), a.text);
+      });
+    }
+
+    // 4. スナップ点（補助線モード）
+    if (state.toolMode === 'inner') {
+      const snaps = getSnapPoints();
+      snaps.forEach(s => {
+        const sel = selectedSnap.some(x => x.token === s.token);
+        const col = sel ? '#ffffff' : (s.kind === 'vertex' ? '#f59e0b' : (s.kind === 'mid' ? '#38bdf8' : (s.kind === 'center' ? '#22c55e' : '#c084fc')));
+        const c = el('circle', { cx: s.x, cy: s.y, r: sel ? 11 : 8, fill: col, stroke: '#0f172a', 'stroke-width': sel ? 3 : 1.5, class: 'snap-node' });
+        c.addEventListener('click', () => onSnapClick(s));
+        layerNodes.appendChild(c);
+      });
+    }
+
+    // 5. 頂点ハンドル＆中心
+    if (centerPt) {
+      layerVertices.appendChild(el('circle', { cx: centerPt.x, cy: centerPt.y, r: 5.5, fill: '#22c55e', stroke: '#0f172a', 'stroke-width': 1.5 }));
+      if (state.showLabels) {
+        layerLabels.appendChild(el('text', { x: centerPt.x - 14, y: centerPt.y + 18, fill: '#15803d', 'font-size': 18, 'font-weight': '800' }, centerPt.label));
+      }
+    }
+    vertices.forEach((v, idx) => {
+      const h = el('circle', { cx: v.x, cy: v.y, r: v.draggable && state.toolMode === 'move' ? 10 : 5, fill: v.draggable && state.toolMode === 'move' ? '#f59e0b' : '#0f172a', stroke: '#fff', 'stroke-width': 2, class: v.draggable && state.toolMode === 'move' ? 'vertex-handle' : '' });
+      if (v.draggable && state.toolMode === 'move') {
+        h.addEventListener('pointerdown', ev => startVertexDrag(ev, idx));
+      }
+      layerVertices.appendChild(h);
+      if (state.showLabels) {
+        const dx = v.x < CX ? -20 : 14;
+        const dy = v.y < CY ? -14 : 22;
+        layerLabels.appendChild(el('text', { x: v.x + dx, y: v.y + dy, fill: '#0f172a', 'font-size': 19, 'font-weight': '800' }, v.label));
+      }
+    });
+
+    updateAreaHUD();
+    updatePointProgressHUD();
+  }
+
+  function updateAreaHUD() {
+    if (state.toolMode !== 'area') { areaHud.classList.add('hidden'); return; }
+    areaHud.classList.remove('hidden');
+    const t = state.shapeType;
+    let formula = '', val = '';
+    if (t === 'triangle' || t === 'right_tri') {
+      const base = Math.hypot(vertices[2].x - vertices[1].x, vertices[2].y - vertices[1].y) / UNIT;
+      const height = Math.abs(vertices[1].y - vertices[0].y) / UNIT;
+      formula = `底辺 ${fmtNum(base)} × 高さ ${fmtNum(height)} ÷ 2`;
+      val = `面積 ≈ ${fmtNum(base * height / 2)} cm²`;
+    } else if (t === 'rect') {
+      const w = Math.hypot(vertices[1].x - vertices[0].x, vertices[1].y - vertices[0].y) / UNIT;
+      const h = Math.hypot(vertices[2].x - vertices[1].x, vertices[2].y - vertices[1].y) / UNIT;
+      formula = `横 ${fmtNum(w)} × 縦 ${fmtNum(h)}`;
+      val = `面積 ≈ ${fmtNum(w * h)} cm²`;
+    } else if (t === 'parallelogram') {
+      const base = Math.hypot(vertices[2].x - vertices[3].x, vertices[2].y - vertices[3].y) / UNIT;
+      const height = Math.abs(vertices[2].y - vertices[1].y) / UNIT;
+      formula = `底辺 ${fmtNum(base)} × 高さ ${fmtNum(height)}`;
+      val = `面積 ≈ ${fmtNum(base * height)} cm²`;
+    } else if (t === 'circle') {
+      const r = state.dims.w;
+      formula = `半径 ${fmtNum(r)} × ${fmtNum(r)} × π`;
+      val = `面積 = ${fmtNum(r * r)}π cm² (≈${fmtNum(r * r * 3.14)})`;
+    } else if (t === 'sector') {
+      const r = state.dims.w, deg = Math.round(state.dims.extra);
+      formula = `${fmtNum(r)}²π × ${deg}/360`;
+      val = `面積 ≈ ${fmtNum(r * r * Math.PI * deg / 360)} cm²`;
+    }
+    areaHudFormula.textContent = formula;
+    areaHudValue.textContent = val;
+  }
+
+  function updatePointProgressHUD() {
+    const hud = document.getElementById('point-progress-hud');
+    if (state.toolMode !== 'inner') { hud.classList.add('hidden'); return; }
+    hud.classList.remove('hidden');
+    const req = state.innerSubMode === 'line' ? 2 : 3;
+    document.getElementById('point-hud-title').textContent = state.innerSubMode === 'line' ? '補助線を引く2点を選択' : '塗る三角形の3点を選択';
+    const dots = document.getElementById('point-dots'); dots.innerHTML = '';
+    for (let i = 1; i <= req; i++) {
+      const s = document.createElement('span');
+      const ok = selectedSnap.length >= i;
+      s.className = 'cut-dot' + (ok ? ' filled' : '');
+      s.textContent = ok ? `${i}点目済` : `${i}点目`;
+      dots.appendChild(s);
+    }
+  }
+
+  function onSnapClick(s) {
+    if (selectedSnap.some(x => x.token === s.token)) {
+      selectedSnap = selectedSnap.filter(x => x.token !== s.token);
+      sfx.tap(); renderAll(); return;
+    }
+    selectedSnap.push(s); sfx.select();
+    const req = state.innerSubMode === 'line' ? 2 : 3;
+    if (selectedSnap.length >= req) {
+      innerItems.push({
+        kind: state.innerSubMode,
+        pts: selectedSnap.map(x => x.token),
+        color: state.innerColor,
+        dashed: state.innerDashed
+      });
+      selectedSnap = []; sfx.success();
+    }
+    renderAll();
+  }
+
+  // 頂点ドラッグ
+  function svgCoords(ev) {
+    const pt = svgStage.createSVGPoint();
+    pt.x = ev.clientX; pt.y = ev.clientY;
+    const ctm = svgStage.getScreenCTM();
+    if (!ctm) return { x: CX, y: CY };
+    return pt.matrixTransform(ctm.inverse());
+  }
+  function startVertexDrag(ev, idx) {
+    if (state.isDrawLocked) return;
+    ev.preventDefault();
+    customDragging = idx;
+    sfx.tap();
+  }
+  window.addEventListener('pointermove', ev => {
+    if (customDragging === null) return;
+    const p = svgCoords(ev);
+    const v = vertices[customDragging];
+    v.x = Math.max(40, Math.min(VIEW_W - 40, p.x));
+    v.y = Math.max(40, Math.min(VIEW_H - 40, p.y));
+    renderAll();
+  });
+  window.addEventListener('pointerup', () => { customDragging = null; });
+
+  // 5. AIカメラ
+  function refreshApiKeyStatusUI() {
+    const key = getSharedApiKey();
+    if (key) {
+      aiKeyStatus.textContent = '✅ APIキー設定済（撮影・PCはCtrl+Vで即解析）';
+      aiKeyStatus.classList.add('ready');
+    } else {
+      aiKeyStatus.textContent = 'APIキー未設定（クリックして設定・説明を見る）';
+      aiKeyStatus.classList.remove('ready');
+    }
+  }
+  function syncAiSpeedUI() {
+    document.querySelectorAll('.ai-speed-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.speed === state.aiSpeedMode));
+  }
+  refreshApiKeyStatusUI(); syncAiSpeedUI();
+
+  document.querySelectorAll('.ai-speed-btn').forEach(btn => btn.addEventListener('click', () => {
+    state.aiSpeedMode = btn.dataset.speed === 'accurate' ? 'accurate' : 'fast';
+    SafeStorage.set('plane2d_ai_speed_mode', state.aiSpeedMode);
+    syncAiSpeedUI(); sfx.tap();
+  }));
+  btnReanalyzeAccurate.addEventListener('click', () => { if (lastAiImageFile) { sfx.tap(); processAiImageFile(lastAiImageFile, 'accurate'); } });
+  function openAiModal() { inputGeminiKey.value = getSharedApiKey(); syncAiSpeedUI(); aiModal.classList.remove('hidden'); }
+  document.getElementById('btn-open-ai-header').addEventListener('click', () => { sfx.tap(); openAiModal(); });
+  document.getElementById('btn-open-ai-panel').addEventListener('click', () => { sfx.tap(); openAiModal(); });
+  document.getElementById('btn-close-ai-modal').addEventListener('click', () => { aiModal.classList.add('hidden'); sfx.tap(); });
+  document.getElementById('btn-ai-save-only').addEventListener('click', () => { setSharedApiKey(inputGeminiKey.value); refreshApiKeyStatusUI(); aiModal.classList.add('hidden'); sfx.success(); });
+  document.getElementById('btn-ai-clear-key').addEventListener('click', () => { inputGeminiKey.value = ''; setSharedApiKey(''); SafeStorage.remove('plane2d_ai_model_fast'); SafeStorage.remove('plane2d_ai_model_accurate'); refreshApiKeyStatusUI(); sfx.tap(); });
+  document.getElementById('btn-ai-launch-camera').addEventListener('click', () => { setSharedApiKey(inputGeminiKey.value); refreshApiKeyStatusUI(); aiModal.classList.add('hidden'); sfx.tap(); inputAiCamera.click(); });
+  document.getElementById('btn-ai-paste-clipboard').addEventListener('click', async () => {
+    setSharedApiKey(inputGeminiKey.value); refreshApiKeyStatusUI();
+    try {
+      if (navigator.clipboard && navigator.clipboard.read) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imgType = item.types.find(t => t.startsWith('image/'));
+          if (imgType) { const blob = await item.getType(imgType); aiModal.classList.add('hidden'); processAiImageFile(blob); return; }
+        }
+        alert('クリップボードに画像が見つかりませんでした。先にスクショをコピーするか、画面上で Ctrl+V を押してください。');
+      } else { aiModal.classList.add('hidden'); alert('画面上で Ctrl + V を押すと貼り付けて解析できます！'); }
+    } catch (err) { aiModal.classList.add('hidden'); alert('画面を一度クリックしてから Ctrl + V を押して貼り付けてください！'); }
+  });
+
+  function resizeImageFileToBase64(file, maxDim = 960, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onerror = () => reject(new Error('画像読み込みエラー'));
+      r.onload = ev => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('画像デコードエラー'));
+        img.onload = () => {
+          let w = img.width, h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+            else { w = Math.round((w * maxDim) / h); h = maxDim; }
+          }
+          const c = document.createElement('canvas'); c.width = w; c.height = h;
+          c.getContext('2d').drawImage(img, 0, 0, w, h);
+          const dataUrl = c.toDataURL('image/jpeg', quality);
+          resolve({ base64: dataUrl.split(',')[1], mimeType: 'image/jpeg', dataUrl });
+        };
+        img.src = ev.target.result;
+      };
+      r.readAsDataURL(file);
+    });
+  }
+
+  const AI_SYSTEM_PROMPT = [
+    'あなたは中学校数学の平面図形解析エンジンです。',
+    '画像の問題文と平面図形を読み取り、2Dシミュレーターで再現するためのJSONのみを返してください。',
+    '',
+    '【出力JSONスキーマ】',
+    '{',
+    '  "shapeType": "triangle" | "right_tri" | "rect" | "parallelogram" | "circle" | "sector",',
+    '  "dimensions": { "width": 8, "height": 6, "radius": 5, "angle": 120 },',
+    '  "innerLines": [ { "from": "点", "to": "点", "color": "#ef4444", "dashed": false } ],',
+    '  "measurements": [ { "from": "点1", "to": "点2", "text": "例: 8 cm" } ],',
+    '  "angles": [ { "p1": "点1", "vertex": "角の頂点", "p2": "点2", "text": "例: 90° または 60°" } ],',
+    '  "summary": "日本語の短い説明"',
+    '}',
+    '',
+    '【標準記号ルール（必ずこの記号で指定）】',
+    '- triangle / right_tri: 頂点 A, B, C（直角三角形は ∠B=90° に合わせる）',
+    '- rect / parallelogram: 左上 A, 左下 B, 右下 C, 右上 D',
+    '- circle: 中心 O, 円周上の点 A, B',
+    '- sector: 中心 O, 弧の両端 A, B（中心角は dimensions.angle に数値のみ）',
+    '- 辺XYの中点は "MID_XY"',
+    '',
+    '【長さ・角度の厳守ルール（省略禁止）】',
+    '- 図や問題文に書かれた辺の長さ・半径・直径・高さ・中心角・角度・直角記号（⊥）は漏れなく dimensions / measurements / angles に入れる。'
+  ].join('\n');
+
+  async function postGeminiBrowser(apiKey, model, base64, mimeType, disableThinking) {
+    const genConfig = { temperature: 0.1, responseMimeType: 'application/json' };
+    if (disableThinking) genConfig.thinkingConfig = { thinkingBudget: 0 };
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(apiKey), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: AI_SYSTEM_PROMPT }, { inline_data: { mime_type: mimeType, data: base64 } }] }], generationConfig: genConfig })
+    });
+    return { ok: res.ok, status: res.status, text: await res.text() };
+  }
+
+  async function callGeminiDirectBrowser(apiKey, base64, mimeType, speedMode) {
+    const isFast = speedMode !== 'accurate';
+    const cacheKey = isFast ? 'plane2d_ai_model_fast' : 'plane2d_ai_model_accurate';
+    const cachedModel = SafeStorage.get(cacheKey, '').trim();
+    const directModels = isFast ? ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'] : ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-flash-latest'];
+    const queue = []; if (cachedModel) queue.push(cachedModel);
+    directModels.forEach(m => { if (!queue.includes(m)) queue.push(m); });
+    const errors = [];
+    for (const model of queue) {
+      let res = await postGeminiBrowser(apiKey, model, base64, mimeType, isFast);
+      if (isFast && res.status === 400 && /thinking/i.test(res.text)) res = await postGeminiBrowser(apiKey, model, base64, mimeType, false);
+      if (res.ok) {
+        const d = JSON.parse(res.text);
+        const t = d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts && d.candidates[0].content.parts[0] && d.candidates[0].content.parts[0].text;
+        if (t) { SafeStorage.set(cacheKey, model); return t; }
+      } else {
+        if (model === cachedModel) SafeStorage.remove(cacheKey);
+        errors.push('[' + model + '] HTTP ' + res.status);
+      }
+    }
+    throw new Error(errors.join('\n') || 'Gemini APIリクエストに失敗しました');
+  }
+
+  function callGeminiViaGasServer() {
+    return Promise.reject(new Error('NO_API_KEY'));
+  }
+
+  function applyAiResult(parsed, elapsedSec, speedMode) {
+    if (state.isDrawLocked) setDrawLockMode(false, false);
+    const valid = ['triangle', 'right_tri', 'rect', 'parallelogram', 'circle', 'sector'];
+    const shape = valid.includes(parsed.shapeType) ? parsed.shapeType : 'triangle';
+    document.querySelectorAll('.shape-btn').forEach(b => b.classList.toggle('active', b.dataset.shape === shape));
+
+    const def = DEFAULT_DIMS[shape];
+    const d = parsed.dimensions || {};
+    state.dims = { w: def.w, h: def.h, extra: def.extra };
+    if (shape === 'circle' || shape === 'sector') {
+      if (Number(d.radius) > 0) state.dims.w = Math.min(7, Math.max(2, Number(d.radius)));
+      if (shape === 'sector' && Number(d.angle) > 0) state.dims.extra = Math.min(330, Math.max(30, Number(d.angle)));
+    } else {
+      if (Number(d.width) > 0) state.dims.w = Math.min(16, Math.max(2, Number(d.width)));
+      if (Number(d.height) > 0) state.dims.h = Math.min(12, Math.max(2, Number(d.height)));
+    }
+
+    innerItems = Array.isArray(parsed.innerLines) ? parsed.innerLines.map(ln => ({ kind: 'line', pts: [ln.from, ln.to], color: ln.color || '#ef4444', dashed: Boolean(ln.dashed) })) : [];
+    aiMeasurements = Array.isArray(parsed.measurements) ? parsed.measurements : [];
+    aiAngles = Array.isArray(parsed.angles) ? parsed.angles : [];
+    state.showAnnotations = true;
+    document.getElementById('chk-annotations').checked = true;
+
+    buildShapeGeometry(shape, true);
+    const modeTag = speedMode === 'accurate' ? '🎯高精度' : '⚡高速';
+    const meta = `(${elapsedSec}秒・${modeTag}・長さ${aiMeasurements.length}/角度${aiAngles.length})`;
+    guideBanner.textContent = parsed.summary ? `✨AI読取完了${meta}: ${parsed.summary}` : `✨AIによる2D化が完了しました${meta}！`;
+    sfx.success();
+  }
+
+  async function processAiImageFile(file, overrideSpeedMode) {
+    if (!file) return;
+    if (state.isDrawLocked) setDrawLockMode(false, false);
+    lastAiImageFile = file;
+    btnReanalyzeAccurate.classList.remove('hidden');
+    const speedMode = overrideSpeedMode || state.aiSpeedMode;
+    const isFast = speedMode !== 'accurate';
+    aiLoadingSub.textContent = isFast ? '⚡高速モードで素早く読み取っています' : '🎯高精度モードでじっくり読み取っています';
+    aiLoadingOverlay.classList.remove('hidden');
+    const t0 = performance.now();
+    try {
+      const { base64, mimeType, dataUrl } = await resizeImageFileToBase64(file, isFast ? 960 : 1280, isFast ? 0.82 : 0.88);
+      arBgImage.src = dataUrl; arControls.classList.remove('hidden');
+      state.arVisible = false; arBgLayer.classList.add('hidden');
+      document.getElementById('btn-toggle-ar').textContent = '元写真を背景表示';
+
+      const browserKey = getSharedApiKey();
+      if (!browserKey) throw new Error('NO_API_KEY');
+      const rawText = await callGeminiDirectBrowser(browserKey, base64, mimeType, speedMode);
+      let cleaned = rawText.replace(/```(?:json)?/gi, '').trim();
+      const sIdx = cleaned.indexOf('{'), eIdx = cleaned.lastIndexOf('}');
+      if (sIdx !== -1 && eIdx > sIdx) cleaned = cleaned.slice(sIdx, eIdx + 1);
+      applyAiResult(JSON.parse(cleaned), ((performance.now() - t0) / 1000).toFixed(1), speedMode);
+    } catch (err) {
+      sfx.error();
+      const msg = String(err && err.message ? err.message : err);
+      if (msg.includes('NO_API_KEY') || msg.includes('NO_GAS_API_KEY') || msg.includes('NO_GAS_ENV')) {
+        alert('Gemini APIキーが未設定です。「✨ AIカメラ」画面にAPIキーを入力してください。');
+        openAiModal();
+      } else {
+        alert('AI読み取り中にエラーが発生しました:\n' + msg);
+      }
+    } finally {
+      aiLoadingOverlay.classList.add('hidden');
+    }
+  }
+
+  inputAiCamera.addEventListener('change', e => { const f = e.target.files && e.target.files[0]; inputAiCamera.value = ''; if (f) processAiImageFile(f); });
+  window.addEventListener('paste', e => {
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    const items = e.clipboardData && e.clipboardData.items; if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type && items[i].type.startsWith('image/')) {
+        const f = items[i].getAsFile();
+        if (f) { e.preventDefault(); aiModal.classList.add('hidden'); processAiImageFile(f); return; }
+      }
+    }
+  });
+
+  // 6. UIイベント
+  document.querySelectorAll('.shape-btn').forEach(b => b.addEventListener('click', () => {
+    if (state.isDrawLocked) setDrawLockMode(false, false);
+    document.querySelectorAll('.shape-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); sfx.tap();
+    state.dims = { ...DEFAULT_DIMS[b.dataset.shape] };
+    buildShapeGeometry(b.dataset.shape, false);
+  }));
+
+  const onDimInput = () => {
+    if (state.isDrawLocked) setDrawLockMode(false, false);
+    state.dims.w = parseFloat(sliderDimW.value) || 4;
+    state.dims.h = parseFloat(sliderDimH.value) || 4;
+    state.dims.extra = parseFloat(sliderDimExtra.value) || 0;
+    buildShapeGeometry(state.shapeType, true);
+  };
+  sliderDimW.addEventListener('input', onDimInput);
+  sliderDimH.addEventListener('input', onDimInput);
+  sliderDimExtra.addEventListener('input', onDimInput);
+  document.getElementById('btn-reset-dims').addEventListener('click', () => {
+    state.dims = { ...DEFAULT_DIMS[state.shapeType] };
+    buildShapeGeometry(state.shapeType, true); sfx.tap();
+  });
+
+  document.getElementById('chk-labels').addEventListener('change', e => { state.showLabels = e.target.checked; sfx.tap(); renderAll(); });
+  document.getElementById('chk-annotations').addEventListener('change', e => { state.showAnnotations = e.target.checked; sfx.tap(); renderAll(); });
+  document.getElementById('chk-grid').addEventListener('change', e => { state.showGrid = e.target.checked; sfx.tap(); renderAll(); });
+  document.getElementById('chk-auto-measure').addEventListener('change', e => { state.autoMeasure = e.target.checked; sfx.tap(); renderAll(); });
+  document.getElementById('chk-area-hint').addEventListener('change', e => { state.showAreaHint = e.target.checked; sfx.tap(); renderAll(); });
+
+  document.querySelectorAll('.tool-btn').forEach(b => b.addEventListener('click', () => {
+    if (state.isDrawLocked) setDrawLockMode(false, false);
+    document.querySelectorAll('.tool-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); state.toolMode = b.dataset.tool; selectedSnap = []; sfx.tap();
+    ['move', 'inner', 'mark', 'area'].forEach(k => document.getElementById('subpanel-' + k).classList.toggle('hidden', state.toolMode !== k));
+    statusPill.textContent = TOOL_STATUS_MAP[state.toolMode][0];
+    guideBanner.textContent = TOOL_STATUS_MAP[state.toolMode][1];
+    renderAll();
+  }));
+
+  document.querySelectorAll('.inner-mode-btn').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.inner-mode-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); state.innerSubMode = b.dataset.inner; selectedSnap = []; sfx.tap(); renderAll();
+  }));
+  document.querySelectorAll('.swatch-btn').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.swatch-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); state.innerColor = b.dataset.color; sfx.tap();
+  }));
+  document.getElementById('btn-line-style').addEventListener('click', e => {
+    state.innerDashed = !state.innerDashed;
+    e.target.textContent = state.innerDashed ? '線: 破線' : '線: 実線';
+    sfx.tap();
+  });
+  document.getElementById('btn-undo-inner').addEventListener('click', () => { if (innerItems.length) { innerItems.pop(); sfx.tap(); renderAll(); } });
+  document.getElementById('btn-clear-inner').addEventListener('click', () => { innerItems = []; sfx.tap(); renderAll(); });
+
+  document.querySelectorAll('.mark-mode-btn').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('.mark-mode-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); state.markMode = b.dataset.mark; sfx.tap();
+  }));
+  document.getElementById('btn-clear-marks').addEventListener('click', () => { edges.forEach(e => { e.colorIdx = 0; e.mark = 'none'; }); sfx.tap(); renderAll(); });
+  document.getElementById('btn-clear-annotations').addEventListener('click', () => { aiMeasurements = []; aiAngles = []; sfx.tap(); renderAll(); });
+
+  document.getElementById('btn-reset-view').addEventListener('click', () => {
+    if (state.isDrawLocked) setDrawLockMode(false, false);
+    state.dims = { ...DEFAULT_DIMS[state.shapeType] };
+    buildShapeGeometry(state.shapeType, false); sfx.tap();
+  });
+  btnSound.textContent = sfx.enabled ? '🔊' : '🔇';
+  btnSound.addEventListener('click', () => { sfx.enabled = !sfx.enabled; SafeStorage.set('plane2d_sound', sfx.enabled ? '1' : '0'); btnSound.textContent = sfx.enabled ? '🔊' : '🔇'; if (sfx.enabled) sfx.tap(); });
+
+  // ARトレース
+  let arT = { scale: 1, x: 0, y: 0 };
+  const updAr = () => { arBgImage.style.transform = `translate(${arT.x}px, ${arT.y}px) scale(${arT.scale})`; };
+  inputCamera.addEventListener('change', e => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    if (state.isDrawLocked) setDrawLockMode(false, false);
+    const r = new FileReader();
+    r.onload = ev => { arBgImage.src = ev.target.result; arBgLayer.classList.remove('hidden'); arControls.classList.remove('hidden'); state.arVisible = true; document.getElementById('btn-toggle-ar').textContent = '写真を隠す'; sfx.success(); };
+    r.readAsDataURL(f);
+  });
+  document.getElementById('btn-toggle-ar').addEventListener('click', () => { state.arVisible = !state.arVisible; arBgLayer.classList.toggle('hidden', !state.arVisible); document.getElementById('btn-toggle-ar').textContent = state.arVisible ? '写真を隠す' : '写真を再表示'; sfx.tap(); });
+  document.getElementById('btn-remove-ar').addEventListener('click', () => { arBgImage.src = ''; arBgLayer.classList.add('hidden'); arControls.classList.add('hidden'); inputCamera.value = ''; sfx.tap(); });
+  document.getElementById('slider-ar-opacity').addEventListener('input', e => { arBgImage.style.opacity = Number(e.target.value) / 100; document.getElementById('val-ar-opacity').textContent = `${e.target.value}%`; });
+  document.getElementById('slider-ar-scale').addEventListener('input', e => { arT.scale = Number(e.target.value) / 100; document.getElementById('val-ar-scale').textContent = `${e.target.value}%`; updAr(); });
+  document.getElementById('slider-ar-x').addEventListener('input', e => { arT.x = Number(e.target.value); updAr(); });
+  document.getElementById('slider-ar-y').addEventListener('input', e => { arT.y = Number(e.target.value); updAr(); });
+  document.getElementById('btn-ar-center').addEventListener('click', () => {
+    arT = { scale: 1, x: 0, y: 0 }; document.getElementById('slider-ar-scale').value = 100; document.getElementById('val-ar-scale').textContent = '100%';
+    document.getElementById('slider-ar-x').value = 0; document.getElementById('slider-ar-y').value = 0; updAr(); sfx.tap();
+  });
+
+  window.addEventListener('resize', () => { if (state.isDrawLocked) resizeDrawCanvas(); });
+
+  buildShapeGeometry('triangle', false);
+})();
