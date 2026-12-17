@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>図形・角度 学習シミュレーター</title>
+<style>
+  body {
+    font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+    margin: 0;
+    padding: 20px;
+    background-color: #f4f7f9;
+    color: #333;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  h1 {
+    font-size: 1.4rem;
+    margin-bottom: 15px;
+    color: #2c3e50;
+  }
+  .controls {
+    background: #fff;
+    padding: 15px 20px;
+    border-radius: 10px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 15px;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 15px;
+    max-width: 850px;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .btn-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  button {
+    padding: 8px 14px;
+    border: 1px solid #cbd5e1;
+    background-color: #f8fafc;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.95rem;
+    font-weight: bold;
+    color: #334155;
+    transition: all 0.15s;
+  }
+  button:hover {
+    background-color: #e2e8f0;
+  }
+  button.active {
+    background-color: #3b82f6;
+    color: #fff;
+    border-color: #2563eb;
+  }
+  .options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 15px;
+    align-items: center;
+    border-left: 2px solid #e2e8f0;
+    padding-left: 15px;
+  }
+  label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    font-size: 0.95rem;
+    user-select: none;
+  }
+  input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+  }
+  .slider-box {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.9rem;
+  }
+  .canvas-container {
+    background: #fff;
+    border-radius: 10px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    padding: 10px;
+    position: relative;
+  }
+  canvas {
+    display: block;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .hint {
+    margin-top: 10px;
+    font-size: 0.9rem;
+    color: #64748b;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+
+  <h1>図形・角度 学習シミュレーター</h1>
+
+  <div class="controls">
+    <div class="btn-group" id="shapeButtons">
+      <button data-shape="circle" class="active">円</button>
+      <button data-shape="sector">おうぎ形</button>
+      <button data-shape="lines2">２本線</button>
+      <button data-shape="lines3">３本線</button>
+      <button data-shape="lines3_parallel">３本線（平行）</button>
+    </div>
+
+    <div class="options">
+      <label>
+        <input type="checkbox" id="showLength" checked>
+        長さ表示
+      </label>
+      <label>
+        <input type="checkbox" id="showAngle" checked>
+        角度表示
+      </label>
+      <div class="slider-box" id="angleSliderBox" style="display:none;">
+        <span>中心角:</span>
+        <input type="range" id="sectorAngle" min="30" max="330" value="120">
+        <span id="sectorAngleVal">120°</span>
+      </div>
+      <div class="slider-box" id="lineAngleSliderBox" style="display:none;">
+        <span>交わる角度:</span>
+        <input type="range" id="transversalAngle" min="45" max="135" value="70">
+      </div>
+    </div>
+  </div>
+
+  <div class="canvas-container">
+    <canvas id="canvas" width="760" height="480"></canvas>
+  </div>
+  <div class="hint" id="hintText">「長さ表示」にチェックを入れると半径が表示されます。</div>
+
+<script>
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+
+  // 状態管理
+  let currentShape = 'circle';
+  let showLength = true;
+  let showAngle = true;
+  let sectorDeg = 120;
+  let transDeg = 70;
+
+  // 角の強調状態（クリックで濃淡切り替え）
+  // 2本線用 (4つの角: 右上, 左上, 左下, 右下)
+  let highlights2 = [false, false, false, false];
+  // 3本線用 (上交点4つ + 下交点4つ = 8つの角)
+  let highlights3 = [false, false, false, false, false, false, false, false];
+
+  // 各角の描画情報（クリック判定用に保持）
+  let clickableSectors = [];
+
+  // 色のパレット（同位角・対頂角が分かりやすいように色分けも可能、今回は見やすい統一カラー＋濃淡）
+  const ANGLE_COLORS = [
+    { light: 'rgba(239, 68, 68, 0.18)', dark: 'rgba(239, 68, 68, 0.75)', stroke: '#dc2626' }, // 赤系
+    { light: 'rgba(59, 130, 246, 0.18)', dark: 'rgba(59, 130, 246, 0.75)', stroke: '#2563eb' }, // 青系
+    { light: 'rgba(239, 68, 68, 0.18)', dark: 'rgba(239, 68, 68, 0.75)', stroke: '#dc2626' }, // 赤系（対頂角）
+    { light: 'rgba(59, 130, 246, 0.18)', dark: 'rgba(59, 130, 246, 0.75)', stroke: '#2563eb' }  // 青系（対頂角）
+  ];
+
+  // UIイベント設定
+  document.querySelectorAll('#shapeButtons button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#shapeButtons button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentShape = btn.dataset.shape;
+      updateUI();
+      draw();
+    });
+  });
+
+  document.getElementById('showLength').addEventListener('change', (e) => {
+    showLength = e.target.checked;
+    draw();
+  });
+
+  document.getElementById('showAngle').addEventListener('change', (e) => {
+    showAngle = e.target.checked;
+    draw();
+  });
+
+  document.getElementById('sectorAngle').addEventListener('input', (e) => {
+    sectorDeg = parseInt(e.target.value, 10);
+    document.getElementById('sectorAngleVal').textContent = sectorDeg + '°';
+    draw();
+  });
+
+  document.getElementById('transversalAngle').addEventListener('input', (e) => {
+    transDeg = parseInt(e.target.value, 10);
+    draw();
+  });
+
+  function updateUI() {
+    const angleSliderBox = document.getElementById('angleSliderBox');
+    const lineAngleSliderBox = document.getElementById('lineAngleSliderBox');
+    const hintText = document.getElementById('hintText');
+
+    angleSliderBox.style.display = (currentShape === 'sector') ? 'flex' : 'none';
+    lineAngleSliderBox.style.display = (currentShape.startsWith('lines')) ? 'flex' : 'none';
+
+    if (currentShape === 'circle' || currentShape === 'sector') {
+      hintText.textContent = '「長さ表示」にチェックを入れると、半径が自動で表示されます。';
+    } else {
+      hintText.textContent = '交点にある色付きの角をクリックすると、色の濃さ（薄い ⇔ 濃い）を切り替えられます。';
+    }
+  }
+
+  // キャンバスクリック判定（角の濃淡切り替え）
+  canvas.addEventListener('click', (e) => {
+    if (!currentShape.startsWith('lines')) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    for (let i = 0; i < clickableSectors.length; i++) {
+      const sec = clickableSectors[i];
+      const dx = mx - sec.cx;
+      const dy = my - sec.cy;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist <= sec.radius) {
+        let ang = Math.atan2(dy, dx);
+        if (ang < 0) ang += Math.PI * 2;
+
+        if (isAngleBetween(ang, sec.startAngle, sec.endAngle)) {
+          if (currentShape === 'lines2') {
+            highlights2[sec.index] = !highlights2[sec.index];
+          } else {
+            highlights3[sec.index] = !highlights3[sec.index];
+          }
+          draw();
+          break;
+        }
+      }
+    }
+  });
+
+  function isAngleBetween(target, start, end) {
+    // 0 ~ 2PI に正規化
+    const twoPi = Math.PI * 2;
+    target = (target % twoPi + twoPi) % twoPi;
+    start = (start % twoPi + twoPi) % twoPi;
+    end = (end % twoPi + twoPi) % twoPi;
+
+    if (start <= end) {
+      return target >= start && target <= end;
+    } else {
+      return target >= start || target <= end;
+    }
+  }
+
+  // 描画メイン関数
+  function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    clickableSectors = [];
+
+    if (currentShape === 'circle') {
+      drawCircle();
+    } else if (currentShape === 'sector') {
+      drawSector();
+    } else if (currentShape === 'lines2') {
+      drawTwoLines();
+    } else if (currentShape === 'lines3') {
+      drawThreeLines(false);
+    } else if (currentShape === 'lines3_parallel') {
+      drawThreeLines(true);
+    }
+  }
+
+  // 1. 円の描画
+  function drawCircle() {
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    const r = 150;
+
+    // 円本体
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(59, 130, 246, 0.08)';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#1e293b';
+    ctx.stroke();
+
+    // 中心点
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#1e293b';
+    ctx.fill();
+
+    // 長さ表示オンで半径を自動表示
+    if (showLength) {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + r, cy);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#ef4444';
+      ctx.stroke();
+
+      drawLabel('半径 r (6cm)', cx + r / 2, cy - 14, '#ef4444');
+    }
+  }
+
+  // 2. おうぎ形の描画
+  function drawSector() {
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2 + 30;
+    const r = 170;
+    const rad = (sectorDeg * Math.PI) / 180;
+    // 上向きを中心に左右対称に開く
+    const startAngle = -Math.PI / 2 - rad / 2;
+    const endAngle = -Math.PI / 2 + rad / 2;
+
+    // おうぎ形本体
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, r, startAngle, endAngle);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.1)';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#1e293b';
+    ctx.stroke();
+
+    // 角度表示
+    if (showAngle) {
+      const arcR = 38;
+      ctx.beginPath();
+      ctx.arc(cx, cy, arcR, startAngle, endAngle);
+      ctx.strokeStyle = '#3b82f6';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      drawLabel(`${sectorDeg}°`, cx, cy - arcR - 14, '#2563eb');
+    }
+
+    // 長さ表示オンで半径を自動表示
+    if (showLength) {
+      // 2本の半径を強調
+      const x1 = cx + r * Math.cos(startAngle);
+      const y1 = cy + r * Math.sin(startAngle);
+      const x2 = cx + r * Math.cos(endAngle);
+      const y2 = cy + r * Math.sin(endAngle);
+
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(cx, cy);
+      ctx.lineTo(x2, y2);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // 左側の半径ラベル
+      const mid1X = (cx + x1) / 2 - 38;
+      const mid1Y = (cy + y1) / 2;
+      drawLabel('半径 r', mid1X, mid1Y, '#ef4444');
+
+      // 右側の半径ラベル
+      const mid2X = (cx + x2) / 2 + 38;
+      const mid2Y = (cy + y2) / 2;
+      drawLabel('半径 r', mid2X, mid2Y, '#ef4444');
+    }
+  }
+
+  // 3. ２本線（対頂角）の描画
+  function drawTwoLines() {
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    const len = 300;
+
+    // 1本目：水平な直線
+    const ang1 = 0;
+    // 2本目：スライダーに応じた角度の直線
+    const ang2 = (-transDeg * Math.PI) / 180;
+
+    // 4つの角を描画（クリック可能）
+    // 角度の区切り: ang2(右上方向), 0(右), ang2+PI(左下), PI(左)
+    const boundaries = [
+      ang2,           // 0: 右上 (ang2 ~ 0)
+      0,              // 1: 右下 (0 ~ ang2+PI)
+      ang2 + Math.PI, // 2: 左下 (ang2+PI ~ PI)
+      Math.PI         // 3: 左上 (PI ~ ang2+2PI)
+    ];
+
+    for (let i = 0; i < 4; i++) {
+      const s = boundaries[i];
+      const e = boundaries[(i + 1) % 4];
+      const isDark = highlights2[i];
+      const colorSet = ANGLE_COLORS[i];
+
+      drawInteractiveWedge(cx, cy, 65, s, e, isDark, colorSet, i);
+
+      // 角度の数値表示
+      if (showAngle) {
+        const deg = (i % 2 === 0) ? transDeg : (180 - transDeg);
+        let mid = s + (((e - s) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2)) / 2;
+        const tx = cx + 88 * Math.cos(mid);
+        const ty = cy + 88 * Math.sin(mid);
+        drawLabel(`${deg}°`, tx, ty, isDark ? colorSet.stroke : '#475569');
+      }
+    }
+
+    // 直線を描画
+    drawInfiniteLine(cx, cy, ang1, len);
+    drawInfiniteLine(cx, cy, ang2, len);
+  }
+
+  // 4. ３本線 ＆ ３本線（平行）の描画
+  function drawThreeLines(isParallel) {
+    const cx = canvas.width / 2;
+    const cy1 = 155; // 上の横線のY座標
+    const cy2 = 325; // 下の横線のY座標
+    const len = 340;
+
+    // 上の横線の傾き（平行なら0、非平行なら少し傾ける）
+    const slope1 = isParallel ? 0 : (-7 * Math.PI) / 180;
+    // 下の横線の傾き
+    const slope2 = isParallel ? 0 : (8 * Math.PI) / 180;
+    // 縦向きの交わる線の角度
+    const transRad = (-transDeg * Math.PI) / 180;
+
+    // 交点1（上）と交点2（下）の座標を計算
+    // 画面中央(cx, 240)を通る縦線と各横線の交点
+    const midY = (cy1 + cy2) / 2;
+    const ix1 = cx + (cy1 - midY) / Math.tan(transRad);
+    const ix2 = cx + (cy2 - midY) / Math.tan(transRad);
+
+    // 上の交点の4つの角 (index 0~3)
+    drawIntersectionAngles(ix1, cy1, slope1, transRad, 0, isParallel);
+
+    // 下の交点の4つの角 (index 4~7)
+    drawIntersectionAngles(ix2, cy2, slope2, transRad, 4, isParallel);
+
+    // 3本の直線を描画
+    drawInfiniteLine(ix1, cy1, slope1, len);
+    drawInfiniteLine(ix2, cy2, slope2, len);
+    drawInfiniteLine(cx, midY, transRad, 230);
+
+    // 平行の場合は平行記号（>）を描画
+    if (isParallel) {
+      drawParallelMark(cx - 180, cy1);
+      drawParallelMark(cx - 180, cy2);
+    }
+  }
+
+  // 交点周りの4つの角を描画・登録するヘルパー
+  function drawIntersectionAngles(ix, iy, hAngle, vAngle, offsetIndex, isParallel) {
+    // 4つの境界角（時計回り順）
+    // vAngleは負の値（右上方向）
+    const b0 = vAngle;              // 右上 (vAngle ~ hAngle)
+    const b1 = hAngle;              // 右下 (hAngle ~ vAngle + PI)
+    const b2 = vAngle + Math.PI;    // 左下 (vAngle + PI ~ hAngle + PI)
+    const b3 = hAngle + Math.PI;    // 左上 (hAngle + PI ~ vAngle + 2PI)
+
+    const bounds = [b0, b1, b2, b3];
+
+    for (let i = 0; i < 4; i++) {
+      const s = bounds[i];
+      const e = bounds[(i + 1) % 4];
+      const idx = offsetIndex + i;
+      const isDark = highlights3[idx];
+      const colorSet = ANGLE_COLORS[i];
+
+      drawInteractiveWedge(ix, iy, 52, s, e, isDark, colorSet, idx);
+
+      if (showAngle) {
+        // 角度計算
+        let diff = ((e - s) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+        const deg = Math.round((diff * 180) / Math.PI);
+        const mid = s + diff / 2;
+        const tx = ix + 72 * Math.cos(mid);
+        const ty = iy + 72 * Math.sin(mid);
+        drawLabel(`${deg}°`, tx, ty, isDark ? colorSet.stroke : '#475569', 13);
+      }
+    }
+  }
+
+  // クリック可能な扇形（角のマーカー）を描画
+  function drawInteractiveWedge(cx, cy, radius, startAngle, endAngle, isDark, colorSet, index) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, radius, startAngle, endAngle);
+    ctx.closePath();
+
+    ctx.fillStyle = isDark ? colorSet.dark : colorSet.light;
+    ctx.fill();
+
+    if (isDark) {
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = colorSet.stroke;
+      ctx.stroke();
+    }
+
+    clickableSectors.push({
+      cx, cy, radius, startAngle, endAngle, index
+    });
+  }
+
+  // 直線描画ヘルパー
+  function drawInfiniteLine(cx, cy, angle, halfLen) {
+    const dx = Math.cos(angle) * halfLen;
+    const dy = Math.sin(angle) * halfLen;
+    ctx.beginPath();
+    ctx.moveTo(cx - dx, cy - dy);
+    ctx.lineTo(cx + dx, cy + dy);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#1e293b';
+    ctx.stroke();
+  }
+
+  // 平行記号（>）の描画
+  function drawParallelMark(x, y) {
+    ctx.beginPath();
+    ctx.moveTo(x - 8, y - 7);
+    ctx.lineTo(x + 4, y);
+    ctx.lineTo(x - 8, y + 7);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#2563eb';
+    ctx.stroke();
+  }
+
+  // ラベル描画ヘルパー（背景白抜き付きで見やすく）
+  function drawLabel(text, x, y, color = '#1e293b', fontSize = 15) {
+    ctx.font = `bold ${fontSize}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const metrics = ctx.measureText(text);
+    const pad = 4;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.fillRect(
+      x - metrics.width / 2 - pad,
+      y - fontSize / 2 - pad / 2,
+      metrics.width + pad * 2,
+      fontSize + pad
+    );
+
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+  }
+
+  // 初期描画
+  updateUI();
+  draw();
+</script>
+</body>
+</html>
