@@ -133,12 +133,15 @@
     rect:          { w: 9, h: 5, extra: 0 },
     square:        { w: 7, h: 7, extra: 0 },
     parallelogram: { w: 8, h: 5, extra: 2.5 },
-    circle:        { w: 5, h: 5, extra: 0 },
-    sector:        { w: 6, h: 6, extra: 120 }
+    circle:          { w: 5, h: 5, extra: 0 },
+    sector:          { w: 6, h: 6, extra: 120 },
+    lines2:          { w: 55, h: 0, extra: 0 },
+    lines3:          { w: 72, h: -10, extra: 8 },
+    lines3_parallel: { w: 72, h: 0, extra: 0 }
   };
 
   const TOOL_STATUS_MAP = {
-    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v1.2 SVG・手書き対応）'],
+    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v1.4 SVG・手書き対応）'],
     inner: ['補助線・塗りモード', '頂点・中点・中心・円周の丸（●）をタップして線を引く／塗る'],
     mark:  ['辺の色分け・記号モード', '辺をタップして色分け・等長（＝）・平行（∥）記号を切替'],
     area:  ['面積・分割モード', '公式・計算結果と高さガイドを表示中（スライダー変更に連動）']
@@ -176,6 +179,10 @@
   let aiAngles = [];       // [{ p1, vertex, p2, text }]
   let lastAiImageFile = null;
   let customDragging = null;
+  // 2本線・3本線用の角ハイライト（true=濃い、false=薄い）
+  let angleWedgeStates = {};
+  const WEDGE_COLORS = ['#ef4444', '#2563eb', '#16a34a', '#f59e0b'];
+  const WEDGE_COLORS_ALT = ['#ef4444', '#2563eb', '#16a34a', '#f59e0b'];
   let drawStrokes = [], activeStroke = null, activePointerId = null, savedBannerBeforeDraw = '';
 
   // 3. 手書きオーバーレイ
@@ -346,10 +353,30 @@
       lblDimExtra.textContent = '中心角（°）';
       sliderDimW.min = 2; sliderDimW.max = 7; sliderDimW.step = 0.1;
       sliderDimExtra.min = 20; sliderDimExtra.max = 340; sliderDimExtra.step = 1;
+    } else if (t === 'lines2') {
+      lblDimW.textContent = '直線ℓの傾き（°）';
+      lblDimH.textContent = '直線mの傾き（°）';
+      dimRowExtra.classList.add('hidden');
+      sliderDimW.min = 15; sliderDimW.max = 165; sliderDimW.step = 1;
+      sliderDimH.min = -45; sliderDimH.max = 45; sliderDimH.step = 1;
+    } else if (t === 'lines3') {
+      lblDimW.textContent = '縦の線の角度（°）';
+      lblDimH.textContent = '上の線の傾き（°）';
+      lblDimExtra.textContent = '下の線の傾き（°）';
+      sliderDimW.min = 35; sliderDimW.max = 145; sliderDimW.step = 1;
+      sliderDimH.min = -25; sliderDimH.max = 25; sliderDimH.step = 1;
+      sliderDimExtra.min = -25; sliderDimExtra.max = 25; sliderDimExtra.step = 1;
+    } else if (t === 'lines3_parallel') {
+      lblDimW.textContent = '縦の線の角度（°）';
+      lblDimH.textContent = '平行線の傾き（°）';
+      dimRowExtra.classList.add('hidden');
+      sliderDimW.min = 35; sliderDimW.max = 145; sliderDimW.step = 1;
+      sliderDimH.min = -25; sliderDimH.max = 25; sliderDimH.step = 1;
     }
-    sliderDimW.value = String(state.dims.w); valDimW.textContent = fmtNum(state.dims.w);
-    sliderDimH.value = String(state.dims.h); valDimH.textContent = fmtNum(state.dims.h);
-    sliderDimExtra.value = String(state.dims.extra); valDimExtra.textContent = t === 'sector' ? (Math.round(state.dims.extra) + '°') : fmtNum(state.dims.extra);
+    const isAngleShape = (t === 'lines2' || t === 'lines3' || t === 'lines3_parallel');
+    sliderDimW.value = String(state.dims.w); valDimW.textContent = isAngleShape ? (Math.round(state.dims.w) + '°') : fmtNum(state.dims.w);
+    sliderDimH.value = String(state.dims.h); valDimH.textContent = isAngleShape ? (Math.round(state.dims.h) + '°') : fmtNum(state.dims.h);
+    sliderDimExtra.value = String(state.dims.extra); valDimExtra.textContent = (t === 'sector' || isAngleShape) ? (Math.round(state.dims.extra) + '°') : fmtNum(state.dims.extra);
   }
 
   function buildShapeGeometry(type, preserveOverlays = false) {
@@ -358,6 +385,7 @@
       innerItems = [];
       aiMeasurements = [];
       aiAngles = [];
+      angleWedgeStates = {};
     }
     selectedSnap = [];
     centerPt = null;
@@ -470,6 +498,9 @@
         { label: 'B', x: centerPt.x + r * Math.cos(a1), y: centerPt.y + r * Math.sin(a1), draggable: true }
       ];
       edges = [];
+    } else if (type === 'lines2' || type === 'lines3' || type === 'lines3_parallel') {
+      vertices = [];
+      edges = [];
     }
 
     syncDimensionUI();
@@ -565,6 +596,134 @@
     }
   }
 
+
+  function drawClickableAngleWedge(parent, cx, cy, startRad, endRad, radius, color, key) {
+    let diff = endRad - startRad;
+    while (diff <= 0) diff += Math.PI * 2;
+    const largeArc = diff > Math.PI ? 1 : 0;
+    const x1 = cx + radius * Math.cos(startRad);
+    const y1 = cy + radius * Math.sin(startRad);
+    const x2 = cx + radius * Math.cos(endRad);
+    const y2 = cy + radius * Math.sin(endRad);
+    const isStrong = Boolean(angleWedgeStates[key]);
+    const pathD = `M ${cx} ${cy} L ${x1} ${y1} A ${radius} ${radius} 0 ${largeArc} 1 ${x2} ${y2} Z`;
+    const wedge = el('path', {
+      d: pathD,
+      fill: color,
+      'fill-opacity': isStrong ? '0.68' : '0.16',
+      stroke: color,
+      'stroke-width': isStrong ? '2.5' : '1.2',
+      class: 'angle-wedge'
+    });
+    wedge.addEventListener('click', ev => {
+      ev.stopPropagation();
+      angleWedgeStates[key] = !angleWedgeStates[key];
+      sfx.select();
+      renderAll();
+    });
+    parent.appendChild(wedge);
+
+    // 角度テキスト表示（長さ・角チェックON時）
+    if (state.showAnnotations) {
+      const midRad = startRad + diff / 2;
+      const degVal = Math.round((diff * 180) / Math.PI);
+      const tx = cx + (radius * 0.68) * Math.cos(midRad);
+      const ty = cy + (radius * 0.68) * Math.sin(midRad);
+      parent.appendChild(el('text', {
+        x: tx, y: ty,
+        'text-anchor': 'middle', 'dominant-baseline': 'central',
+        fill: isStrong ? '#ffffff' : '#0f172a',
+        'font-size': 13, 'font-weight': '800',
+        'pointer-events': 'none'
+      }, degVal + '°'));
+    }
+  }
+
+  function intersectLines(p1, p2, p3, p4) {
+    const d = (p1.x - p2.x) * (p3.y - p4.y) - (p1.y - p2.y) * (p3.x - p4.x);
+    if (Math.abs(d) < 1e-6) return { x: CX, y: CY };
+    const t = ((p1.x - p3.x) * (p3.y - p4.y) - (p1.y - p3.y) * (p3.x - p4.x)) / d;
+    return { x: p1.x + t * (p2.x - p1.x), y: p1.y + t * (p2.y - p1.y) };
+  }
+
+  function renderIntersectingLinesScene() {
+    const t = state.shapeType;
+    const degTrans = state.dims.w; // 縦の線（or ℓ）の角度（度）
+    const radTrans = (-degTrans * Math.PI) / 180; // SVGはy下向きなのでマイナスで右上傾き
+
+    const drawLine = (x1, y1, x2, y2, label, lx, ly, col = '#0f172a') => {
+      layerEdges.appendChild(el('line', { x1, y1, x2, y2, stroke: col, 'stroke-width': 3.5, 'stroke-linecap': 'round' }));
+      if (state.showLabels && label) {
+        layerLabels.appendChild(el('text', { x: lx, y: ly, fill: col, 'font-size': 19, 'font-weight': '800', 'font-style': 'italic' }, label));
+      }
+    };
+
+    const drawFourWedges = (ix, iy, angA, angB, prefix) => {
+      // 2直線が作る4方向の角度を昇順ソート
+      const norm = a => { let r = a % (Math.PI * 2); if (r < 0) r += Math.PI * 2; return r; };
+      const dirs = [norm(angA), norm(angB), norm(angA + Math.PI), norm(angB + Math.PI)].sort((a, b) => a - b);
+      const radius = 58;
+      for (let i = 0; i < 4; i++) {
+        const s = dirs[i];
+        const e = i < 3 ? dirs[i + 1] : dirs[0] + Math.PI * 2;
+        drawClickableAngleWedge(layerAreaFill, ix, iy, s, e, radius, WEDGE_COLORS[i], `${prefix}_${i}`);
+      }
+      layerVertices.appendChild(el('circle', { cx: ix, cy: iy, r: 4.5, fill: '#0f172a' }));
+    };
+
+    if (t === 'lines2') {
+      const degL = state.dims.h;
+      const radL = (degL * Math.PI) / 180;
+      const L = 270;
+      const a1x = CX - Math.cos(radL) * L, a1y = CY - Math.sin(radL) * L;
+      const a2x = CX + Math.cos(radL) * L, a2y = CY + Math.sin(radL) * L;
+      const b1x = CX - Math.cos(radTrans) * L, b1y = CY - Math.sin(radTrans) * L;
+      const b2x = CX + Math.cos(radTrans) * L, b2y = CY + Math.sin(radTrans) * L;
+
+      drawFourWedges(CX, CY, radL, radTrans, 'l2');
+      drawLine(a1x, a1y, a2x, a2y, 'ℓ', a2x + 12, a2y + 6);
+      drawLine(b1x, b1y, b2x, b2y, 'm', b1x - 20, b1y - 8);
+      return;
+    }
+
+    // ３本線 / ３本線（平行）
+    const isPar = (t === 'lines3_parallel');
+    const degTop = state.dims.h;
+    const degBot = isPar ? state.dims.h : state.dims.extra;
+    const radTop = (degTop * Math.PI) / 180;
+    const radBot = (degBot * Math.PI) / 180;
+    const yTop = CY - 95, yBot = CY + 95;
+    const Lh = 285, Lt = 235;
+
+    const topP1 = { x: CX - Math.cos(radTop) * Lh, y: yTop - Math.sin(radTop) * Lh };
+    const topP2 = { x: CX + Math.cos(radTop) * Lh, y: yTop + Math.sin(radTop) * Lh };
+    const botP1 = { x: CX - Math.cos(radBot) * Lh, y: yBot - Math.sin(radBot) * Lh };
+    const botP2 = { x: CX + Math.cos(radBot) * Lh, y: yBot + Math.sin(radBot) * Lh };
+    const trP1  = { x: CX - Math.cos(radTrans) * Lt, y: CY - Math.sin(radTrans) * Lt };
+    const trP2  = { x: CX + Math.cos(radTrans) * Lt, y: CY + Math.sin(radTrans) * Lt };
+
+    const intTop = intersectLines(topP1, topP2, trP1, trP2);
+    const intBot = intersectLines(botP1, botP2, trP1, trP2);
+
+    drawFourWedges(intTop.x, intTop.y, radTop, radTrans, 'top');
+    drawFourWedges(intBot.x, intBot.y, radBot, radTrans, 'bot');
+
+    drawLine(topP1.x, topP1.y, topP2.x, topP2.y, 'ℓ', topP2.x + 12, topP2.y + 6);
+    drawLine(botP1.x, botP1.y, botP2.x, botP2.y, 'm', botP2.x + 12, botP2.y + 6);
+    drawLine(trP1.x, trP1.y, trP2.x, trP2.y, 'n', trP2.x + 8, trP2.y - 10, '#334155');
+
+    // 平行マーク
+    if (isPar) {
+      const drawParMark = (mx, my, rad) => {
+        const ux = Math.cos(rad), uy = Math.sin(rad), nx = -uy, ny = ux;
+        const pts = `${mx - ux * 7 - nx * 7},${my - uy * 7 - ny * 7} ${mx + ux * 7},${my + uy * 7} ${mx - ux * 7 + nx * 7},${my - uy * 7 + ny * 7}`;
+        layerMarks.appendChild(el('polyline', { points: pts, fill: 'none', stroke: '#0284c7', 'stroke-width': 3 }));
+      };
+      drawParMark(topP1.x + (topP2.x - topP1.x) * 0.16, topP1.y + (topP2.y - topP1.y) * 0.16, radTop);
+      drawParMark(botP1.x + (botP2.x - botP1.x) * 0.16, botP1.y + (botP2.y - botP1.y) * 0.16, radBot);
+    }
+  }
+
   function renderAll() {
     clearEl(layerAreaFill); clearEl(layerShapeFill); clearEl(layerEdges);
     clearEl(layerInner); clearEl(layerMarks); clearEl(layerAnnotations);
@@ -574,11 +733,21 @@
 
     const t = state.shapeType;
     // 1. 図形本体＆塗り
-    if (t === 'circle') {
+    if (t === 'lines2' || t === 'lines3' || t === 'lines3_parallel') {
+      renderIntersectingLinesScene();
+      updateAreaHUD();
+      updatePointProgressHUD();
+      return;
+    } else if (t === 'circle') {
       const r = state.dims.w * UNIT;
       layerShapeFill.appendChild(el('circle', { cx: centerPt.x, cy: centerPt.y, r, fill: 'rgba(56,189,248,0.16)', stroke: '#0f172a', 'stroke-width': 3 }));
-      if (state.toolMode === 'area' && state.showAreaHint) {
+      if ((state.toolMode === 'area' && state.showAreaHint) || (state.autoMeasure && state.showAnnotations)) {
         layerAreaFill.appendChild(el('line', { x1: centerPt.x, y1: centerPt.y, x2: vertices[0].x, y2: vertices[0].y, stroke: '#16a34a', 'stroke-width': 2.5, 'stroke-dasharray': '6 4' }));
+      }
+      if (state.autoMeasure && state.showAnnotations) {
+        const mx = (centerPt.x + vertices[0].x) / 2;
+        const my = (centerPt.y + vertices[0].y) / 2 - 14;
+        drawPillLabel(layerAnnotations, mx, my, 'r = ' + fmtNum(state.dims.w) + 'cm', 'rgba(255,255,255,0.95)', '#16a34a', '#14532d');
       }
     } else if (t === 'sector') {
       const r = state.dims.w * UNIT;
@@ -588,6 +757,14 @@
       layerShapeFill.appendChild(el('path', { d, fill: 'rgba(56,189,248,0.2)', stroke: '#0f172a', 'stroke-width': 3 }));
       if (state.showAnnotations) {
         drawAngleMark(layerAnnotations, vertices[0], centerPt, vertices[1], Math.round(deg) + '°');
+      }
+      if (state.autoMeasure && state.showAnnotations) {
+        const mx = (centerPt.x + vertices[0].x) / 2;
+        const my = (centerPt.y + vertices[0].y) / 2;
+        const dx = vertices[0].x - centerPt.x, dy = vertices[0].y - centerPt.y;
+        const len = Math.hypot(dx, dy) || 1;
+        // 半径OAの外側寄りへずらす
+        drawPillLabel(layerAnnotations, mx - (dy / len) * 18, my + (dx / len) * 18, 'r = ' + fmtNum(state.dims.w) + 'cm', 'rgba(255,255,255,0.95)', '#16a34a', '#14532d');
       }
     } else {
       const ptsStr = vertices.map(v => `${v.x},${v.y}`).join(' ');
@@ -696,8 +873,14 @@
       }
     }
     vertices.forEach((v, idx) => {
-      const h = el('circle', { cx: v.x, cy: v.y, r: v.draggable && state.toolMode === 'move' ? 10 : 5, fill: v.draggable && state.toolMode === 'move' ? '#f59e0b' : '#0f172a', stroke: '#fff', 'stroke-width': 2, class: v.draggable && state.toolMode === 'move' ? 'vertex-handle' : '' });
-      if (v.draggable && state.toolMode === 'move') {
+      const isMovable = v.draggable && state.toolMode === 'move';
+      if (isMovable) {
+        const hit = el('circle', { cx: v.x, cy: v.y, r: 22, fill: 'transparent', class: 'vertex-hit' });
+        hit.addEventListener('pointerdown', ev => startVertexDrag(ev, idx));
+        layerVertices.appendChild(hit);
+      }
+      const h = el('circle', { cx: v.x, cy: v.y, r: isMovable ? 10 : 5, fill: isMovable ? '#f59e0b' : '#0f172a', stroke: '#fff', 'stroke-width': 2, class: isMovable ? 'vertex-handle' : '' });
+      if (isMovable) {
         h.addEventListener('pointerdown', ev => startVertexDrag(ev, idx));
       }
       layerVertices.appendChild(h);
@@ -713,7 +896,7 @@
   }
 
   function updateAreaHUD() {
-    if (state.toolMode !== 'area') { areaHud.classList.add('hidden'); return; }
+    if (state.toolMode !== 'area' || state.shapeType === 'lines2' || state.shapeType === 'lines3' || state.shapeType === 'lines3_parallel') { areaHud.classList.add('hidden'); return; }
     areaHud.classList.remove('hidden');
     const t = state.shapeType;
     let formula = '', val = '';
@@ -800,7 +983,11 @@
   function startVertexDrag(ev, idx) {
     if (state.isDrawLocked) return;
     ev.preventDefault();
+    ev.stopPropagation();
     customDragging = idx;
+    if (svgStage && svgStage.setPointerCapture) {
+      try { svgStage.setPointerCapture(ev.pointerId); } catch (err) {}
+    }
     sfx.tap();
   }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -984,6 +1171,7 @@
     applyShapeDrag(customDragging, svgCoords(ev));
   });
   window.addEventListener('pointerup', () => { customDragging = null; });
+  window.addEventListener('pointercancel', () => { customDragging = null; });
 
   // 5. AIカメラ
   function refreshApiKeyStatusUI() {

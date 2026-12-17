@@ -325,3 +325,9 @@
     .draw-lock-btn, .ai-header-btn, .header-btn { padding: 4px 7px; font-size: 0.71rem; }
     .draw-sep { display: none; }
   }
+
+  .vertex-hit { cursor: grab; touch-action: none; }
+  .vertex-hit:active { cursor: grabbing; }
+
+  .angle-wedge { cursor: pointer; transition: fill-opacity 0.15s, stroke-width 0.15s; }
+  .angle-wedge:hover { filter: brightness(0.95); }
