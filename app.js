@@ -143,7 +143,7 @@
   };
 
   const TOOL_STATUS_MAP = {
-    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v1.8 SVG・手書き対応）'],
+    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v1.9 SVG・手書き対応）'],
     inner: ['補助線・塗りモード', '頂点・中点・中心・円周の丸（●）をタップして線を引く／塗る'],
     mark:  ['辺の色分け・記号モード', '辺をタップして色分け・等長（＝）・平行（∥）記号を切替'],
     area:  ['面積・分割モード', '公式・計算結果と高さガイドを表示中（スライダー変更に連動）']
@@ -1211,13 +1211,17 @@
     }
 
     // 4. スナップ点（補助線モード）
+    svgStage.classList.toggle('mode-inner', state.toolMode === 'inner');
     if (state.toolMode === 'inner') {
       const snaps = getSnapPoints();
       snaps.forEach(s => {
         const sel = selectedSnap.some(x => x.token === s.token);
         const col = sel ? '#ffffff' : (s.kind === 'vertex' ? '#f59e0b' : (s.kind === 'mid' ? '#38bdf8' : (s.kind === 'center' ? '#22c55e' : '#c084fc')));
-        const c = el('circle', { cx: s.x, cy: s.y, r: sel ? 11 : 8, fill: col, stroke: '#0f172a', 'stroke-width': sel ? 3 : 1.5, class: 'snap-node' });
-        c.addEventListener('click', () => onSnapClick(s));
+        const hit = el('circle', { cx: s.x, cy: s.y, r: 26, fill: 'transparent', class: 'snap-hit' });
+        hit.addEventListener('click', ev => { ev.stopPropagation(); onSnapClick(s); });
+        layerNodes.appendChild(hit);
+        const c = el('circle', { cx: s.x, cy: s.y, r: sel ? 12 : 9, fill: col, stroke: '#0f172a', 'stroke-width': sel ? 3 : 1.8, class: 'snap-node' });
+        c.addEventListener('click', ev => { ev.stopPropagation(); onSnapClick(s); });
         layerNodes.appendChild(c);
       });
     }
@@ -1333,6 +1337,23 @@
     }
     renderAll();
   }
+
+
+  // 補助線モード時：頂点や中点の少し外側をクリックしても最寄りのスナップ点を選択
+  svgStage.addEventListener('click', ev => {
+    if (state.isDrawLocked || state.toolMode !== 'inner') return;
+    const p = svgCoords(ev);
+    const snaps = getSnapPoints();
+    let best = null, bestDist = 36;
+    snaps.forEach(s => {
+      const d = Math.hypot(p.x - s.x, p.y - s.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = s;
+      }
+    });
+    if (best) onSnapClick(best);
+  });
 
   // 頂点ドラッグ
   function svgCoords(ev) {

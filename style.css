@@ -334,3 +334,9 @@
 
   .angle-glow { filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.75)); }
   .ext-angle-hit { cursor: pointer; transition: fill-opacity 0.15s, stroke-width 0.15s; }
+
+  .snap-hit { cursor: pointer; touch-action: none; }
+  .snap-hit:hover + .snap-node { transform-box: fill-box; transform-origin: center; transform: scale(1.22); }
+  #svg-stage.mode-inner #layer-vertices,
+  #svg-stage.mode-inner #layer-labels,
+  #svg-stage.mode-inner #layer-annotations { pointer-events: none; }
