@@ -143,7 +143,7 @@
   };
 
   const TOOL_STATUS_MAP = {
-    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v2.0 SVG・手書き対応）'],
+    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v2.1 SVG・手書き対応）'],
     inner: ['補助線・塗りモード', '頂点・中点・中心・円周の丸（●）をタップして線を引く／塗る'],
     mark:  ['辺の色分け・記号モード', '辺をタップして色分け・等長（＝）・平行（∥）記号を切替'],
     area:  ['面積・分割モード', '公式・計算結果と高さガイドを表示中（スライダー変更に連動）']
@@ -180,6 +180,8 @@
   let aiMeasurements = []; // [{ from, to, text }]
   let aiAngles = [];       // [{ p1, vertex, p2, text }]
   let lastAiImageFile = null;
+  let lastAiDebugText = '';
+  const btnShowAiDebug = document.getElementById('btn-ai-show-debug');
   let customDragging = null;
   // 2本線・3本線用の角ハイライト（true=濃い、false=薄い）
   let angleWedgeStates = {};
@@ -1652,6 +1654,7 @@
     syncAiSpeedUI(); sfx.tap();
   }));
   btnReanalyzeAccurate.addEventListener('click', () => { if (lastAiImageFile) { sfx.tap(); processAiImageFile(lastAiImageFile, 'accurate'); } });
+  if (btnShowAiDebug) btnShowAiDebug.addEventListener('click', () => { alert(lastAiDebugText || 'まだAI解析を実行していません。'); });
   function openAiModal() { inputGeminiKey.value = getSharedApiKey(); syncAiSpeedUI(); aiModal.classList.remove('hidden'); }
   document.getElementById('btn-open-ai-header').addEventListener('click', () => { sfx.tap(); openAiModal(); });
   document.getElementById('btn-open-ai-panel').addEventListener('click', () => { sfx.tap(); openAiModal(); });
@@ -1771,7 +1774,7 @@
       if (res.ok) {
         const d = JSON.parse(res.text);
         const t = d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts && d.candidates[0].content.parts[0] && d.candidates[0].content.parts[0].text;
-        if (t) { SafeStorage.set(cacheKey, model); return t; }
+        if (t) { SafeStorage.set(cacheKey, model); lastAiDebugText = '【使用モデル】' + model + ' (' + (isFast ? '高速' : '高精度') + ')\n\n' + t; return t; }
       } else {
         if (model === cachedModel) SafeStorage.remove(cacheKey);
         errors.push('[' + model + '] HTTP ' + res.status);
@@ -1794,12 +1797,20 @@
     ];
     let shape = valid.includes(parsed.shapeType) ? parsed.shapeType : 'triangle';
 
-    // フォールバック判定：AIが "circle" を返しても inscribed 情報や円周角の記述があれば自動補正
-    if (shape === 'circle' && (
-      (parsed.inscribed && typeof parsed.inscribed === 'object') ||
-      /円周角|中心角|∠APB|∠AOB/.test(String(parsed.summary || ''))
-    )) {
-      shape = 'inscribed_angle';
+    // フォールバック判定（強化版）：AIが "circle" を返しても円周角の痕跡があれば自動補正
+    if (shape === 'circle') {
+      const hasInscribedObj = parsed.inscribed && typeof parsed.inscribed === 'object';
+      const summaryHit = /円周角|中心角|弧|∠APB|∠AOB|∠P/.test(String(parsed.summary || ''));
+      const linesHit = Array.isArray(parsed.innerLines) && (
+        parsed.innerLines.length >= 3 ||
+        parsed.innerLines.some(ln => /P/i.test(String(ln.from || '') + String(ln.to || '')))
+      );
+      const anglesHit = Array.isArray(parsed.angles) && parsed.angles.some(a =>
+        /^[PO]$/i.test(String(a.vertex || '').trim())
+      );
+      if (hasInscribedObj || summaryHit || linesHit || anglesHit) {
+        shape = 'inscribed_angle';
+      }
     }
 
     document.querySelectorAll('.shape-btn').forEach(b => b.classList.toggle('active', b.dataset.shape === shape));
@@ -1857,7 +1868,8 @@
 
     buildShapeGeometry(shape, true);
     const modeTag = speedMode === 'accurate' ? '🎯高精度' : '⚡高速';
-    const meta = `(${elapsedSec}秒・${modeTag}・長さ${aiMeasurements.length}/角度${aiAngles.length})`;
+    if (btnShowAiDebug) btnShowAiDebug.classList.remove('hidden');
+    const meta = `(${elapsedSec}秒・${modeTag}・${shape}・長さ${aiMeasurements.length}/角度${aiAngles.length})`;
     guideBanner.textContent = parsed.summary ? `✨AI読取完了${meta}: ${parsed.summary}` : `✨AIによる2D化が完了しました${meta}！`;
     sfx.success();
   }

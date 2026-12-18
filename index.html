@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>平面図形 2Dシミュレーター v2.0</title>
-  <link rel="stylesheet" href="style.css?v=2.0">
+  <title>平面図形 2Dシミュレーター v2.1</title>
+  <link rel="stylesheet" href="style.css?v=2.1">
 </head>
 <body>
 
@@ -12,7 +12,7 @@
   <header id="app-header">
     <div class="header-left">
       <span class="app-badge">平面図形</span>
-      <h1 class="app-title">2Dシミュレーター <span class="version-tag">v2.0</span></h1>
+      <h1 class="app-title">2Dシミュレーター <span class="version-tag">v2.1</span></h1>
     </div>
     <div class="header-right">
       <button type="button" id="btn-lock-draw" class="draw-lock-btn">✏️ 固定して手書き</button>
@@ -106,7 +106,7 @@
         <canvas id="draw-overlay-canvas" class="draw-overlay-canvas hidden"></canvas>
 
         <div id="guide-banner" class="guide-banner">
-          頂点の丸をドラッグして形を変えられます（v2.0 SVG・手書き対応）
+          頂点の丸をドラッグして形を変えられます（v2.1 SVG・手書き対応）
         </div>
 
         <div id="draw-toolbar" class="draw-toolbar hidden">
@@ -158,6 +158,7 @@
             <button type="button" class="ai-speed-btn" data-speed="accurate">🎯 高精度</button>
           </div>
           <button type="button" id="btn-ai-reanalyze-accurate" class="ai-reanalyze-btn hidden">🎯 いまの写真を高精度で再解析</button>
+          <button type="button" id="btn-ai-show-debug" class="ai-reanalyze-btn hidden" style="margin-top:4px;background:#334155;border-color:#64748b;">🔍 AI解析結果(JSON)を確認</button>
           <div id="ai-key-status" class="ai-key-status">APIキー未設定（クリックして設定・説明を見る）</div>
         </div>
 
@@ -315,6 +316,6 @@
     </a>
   </footer>
 
-  <script src="app.js?v=2.0"></script>
+  <script src="app.js?v=2.1"></script>
 </body>
 </html>
