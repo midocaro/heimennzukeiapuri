@@ -143,7 +143,7 @@
   };
 
   const TOOL_STATUS_MAP = {
-    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v1.9 SVG・手書き対応）'],
+    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v2.0 SVG・手書き対応）'],
     inner: ['補助線・塗りモード', '頂点・中点・中心・円周の丸（●）をタップして線を引く／塗る'],
     mark:  ['辺の色分け・記号モード', '辺をタップして色分け・等長（＝）・平行（∥）記号を切替'],
     area:  ['面積・分割モード', '公式・計算結果と高さガイドを表示中（スライダー変更に連動）']
@@ -1701,20 +1701,45 @@
     'あなたは中学校数学の平面図形解析エンジンです。',
     '画像の問題文と平面図形を読み取り、2Dシミュレーターで再現するためのJSONのみを返してください。',
     '',
+    '【重要：shapeType の選び方（全15種類・必ず最も近いものを選ぶ）】',
+    '- "inscribed_angle": 円の中に中心Oと円周上の点A,B,Pがあり、OA・OB（中心角）やPA・PB（円周角）が結ばれている図。',
+    '- "tri_angles": 三角形の辺が延長されて外角ができている図、または内角の和・外角の図。',
+    '- "lines3_parallel": 横向き等の平行な2直線に1本の直線が交わっている図（平行マークや「ℓ∥m」の記載あり）。',
+    '- "lines3": 平行ではない2直線に1本の直線が交わっている図。',
+    '- "lines2": 2本の直線が1点で交わっている図（対頂角）。',
+    '- "sector": おうぎ形（中心Oと2本の半径・弧のみ）。',
+    '- "circle": 単純な円（円周角の点Pがないもの）。',
+    '- "right_tri": 直角三角形（直角マークあり）。',
+    '- "isosceles": 二等辺三角形。',
+    '- "equilateral": 正三角形。',
+    '- "triangle": 一般の三角形。',
+    '- "square": 正方形。',
+    '- "rect": 長方形。',
+    '- "parallelogram": 平行四辺形。',
+    '- "quad": 一般の四角形。',
+    '',
     '【出力JSONスキーマ】',
     '{',
-    '  "shapeType": "triangle" | "right_tri" | "isosceles" | "equilateral" | "quad" | "rect" | "square" | "parallelogram" | "circle" | "sector",',
+    '  "shapeType": "inscribed_angle" | "tri_angles" | "lines3_parallel" | "lines3" | "lines2" | "triangle" | "right_tri" | "isosceles" | "equilateral" | "quad" | "rect" | "square" | "parallelogram" | "circle" | "sector",',
     '  "dimensions": { "width": 8, "height": 6, "radius": 5, "angle": 120 },',
+    '  "inscribed": { "aDeg": 135, "bDeg": 45, "pDeg": -90 },',
+    '  "lines": { "transDeg": 72, "topDeg": 0, "botDeg": 0 },',
     '  "innerLines": [ { "from": "点", "to": "点", "color": "#ef4444", "dashed": false } ],',
     '  "measurements": [ { "from": "点1", "to": "点2", "text": "例: 8 cm" } ],',
     '  "angles": [ { "p1": "点1", "vertex": "角の頂点", "p2": "点2", "text": "例: 90° または 60°" } ],',
     '  "summary": "日本語の短い説明"',
     '}',
     '',
+    '【inscribed（円周角・中心角の座標ルール・非常に重要）】',
+    '- shapeType が "inscribed_angle" のときは、必ず "inscribed" に点A, B, Pの円周上の角度（度数法）を入れること。',
+    '- 角度の基準（時計回り・右が0°）: 右=0°, 右下=45°, 真下=90°, 左下=135°, 左=180°, 左上=-135°, 真上=-90°, 右上=-45°。',
+    '- 例: 真上にP、左下にA、右下にBがある場合 → { "aDeg": 135, "bDeg": 45, "pDeg": -90 }。',
+    '- 問題文や図に中心角・円周角が書かれていなくても、見た目の位置から正確に aDeg, bDeg, pDeg を推定すること。',
+    '',
     '【標準記号ルール（必ずこの記号で指定）】',
-    '- triangle / right_tri: 頂点 A, B, C（直角三角形は ∠B=90° に合わせる）',
-    '- rect / parallelogram: 左上 A, 左下 B, 右下 C, 右上 D',
-    '- circle: 中心 O, 円周上の点 A, B',
+    '- triangle / right_tri / tri_angles: 頂点 A, B, C（直角三角形は ∠B=90° に合わせる）',
+    '- rect / parallelogram / square / quad: 左上 A, 左下 B, 右下 C, 右上 D',
+    '- circle / inscribed_angle: 中心 O, 円周上の点 A, B（円周角は P）',
     '- sector: 中心 O, 弧の両端 A, B（中心角は dimensions.angle に数値のみ）',
     '- 辺XYの中点は "MID_XY"',
     '',
@@ -1761,14 +1786,59 @@
 
   function applyAiResult(parsed, elapsedSec, speedMode) {
     if (state.isDrawLocked) setDrawLockMode(false, false);
-    const valid = ['triangle', 'right_tri', 'isosceles', 'equilateral', 'quad', 'rect', 'square', 'parallelogram', 'circle', 'sector'];
-    const shape = valid.includes(parsed.shapeType) ? parsed.shapeType : 'triangle';
+    const valid = [
+      'triangle', 'right_tri', 'isosceles', 'equilateral', 'tri_angles',
+      'quad', 'rect', 'square', 'parallelogram',
+      'circle', 'sector', 'inscribed_angle',
+      'lines2', 'lines3', 'lines3_parallel'
+    ];
+    let shape = valid.includes(parsed.shapeType) ? parsed.shapeType : 'triangle';
+
+    // フォールバック判定：AIが "circle" を返しても inscribed 情報や円周角の記述があれば自動補正
+    if (shape === 'circle' && (
+      (parsed.inscribed && typeof parsed.inscribed === 'object') ||
+      /円周角|中心角|∠APB|∠AOB/.test(String(parsed.summary || ''))
+    )) {
+      shape = 'inscribed_angle';
+    }
+
     document.querySelectorAll('.shape-btn').forEach(b => b.classList.toggle('active', b.dataset.shape === shape));
 
     const def = DEFAULT_DIMS[shape];
     const d = parsed.dimensions || {};
     state.dims = { w: def.w, h: def.h, extra: def.extra };
-    if (shape === 'circle' || shape === 'sector') {
+
+    if (shape === 'inscribed_angle') {
+      const ins = parsed.inscribed || {};
+      const rVal = Number(d.radius);
+      const aVal = Number(ins.aDeg);
+      const bVal = Number(ins.bDeg);
+      const pVal = Number(ins.pDeg);
+      inscribedState = {
+        r: (isFinite(rVal) && rVal > 0) ? clamp(rVal, 2.5, 6.8) : 5.5,
+        aDeg: isFinite(aVal) ? normDeg180(Math.round(aVal)) : 135,
+        bDeg: isFinite(bVal) ? normDeg180(Math.round(bVal)) : 45,
+        pDeg: isFinite(pVal) ? normDeg180(Math.round(pVal)) : -90
+      };
+      // 点が重ならないよう最小間隔を確保
+      if (Math.abs(normDeg180(inscribedState.aDeg - inscribedState.bDeg)) < 10) {
+        inscribedState.aDeg = 135;
+        inscribedState.bDeg = 45;
+      }
+    } else if (shape === 'lines2' || shape === 'lines3' || shape === 'lines3_parallel') {
+      resetLineState(shape);
+      const ln = parsed.lines || {};
+      if (shape === 'lines2') {
+        if (isFinite(Number(ln.transDeg))) lineStates.lines2.m.deg = clamp(Math.round(Number(ln.transDeg)), 10, 170);
+        if (isFinite(Number(ln.topDeg))) lineStates.lines2.l.deg = clamp(Math.round(Number(ln.topDeg)), -80, 80);
+      } else if (shape === 'lines3') {
+        if (isFinite(Number(ln.transDeg))) lineStates.lines3.tr.deg = clamp(Math.round(Number(ln.transDeg)), 25, 155);
+        if (isFinite(Number(ln.topDeg))) lineStates.lines3.top.deg = clamp(Math.round(Number(ln.topDeg)), -35, 35);
+        if (isFinite(Number(ln.botDeg))) lineStates.lines3.bot.deg = clamp(Math.round(Number(ln.botDeg)), -35, 35);
+      } else {
+        if (isFinite(Number(ln.transDeg))) lineStates.lines3_parallel.tr.deg = clamp(Math.round(Number(ln.transDeg)), 25, 155);
+      }
+    } else if (shape === 'circle' || shape === 'sector') {
       if (Number(d.radius) > 0) state.dims.w = Math.min(7, Math.max(2, Number(d.radius)));
       if (shape === 'sector' && Number(d.angle) > 0) state.dims.extra = Math.min(330, Math.max(30, Number(d.angle)));
     } else {
@@ -1776,7 +1846,10 @@
       if (Number(d.height) > 0) state.dims.h = Math.min(12, Math.max(2, Number(d.height)));
     }
 
-    innerItems = Array.isArray(parsed.innerLines) ? parsed.innerLines.map(ln => ({ kind: 'line', pts: [ln.from, ln.to], color: ln.color || '#ef4444', dashed: Boolean(ln.dashed) })) : [];
+    const skipGenericInner = (shape === 'inscribed_angle' || shape === 'lines2' || shape === 'lines3' || shape === 'lines3_parallel');
+    innerItems = (!skipGenericInner && Array.isArray(parsed.innerLines))
+      ? parsed.innerLines.map(ln => ({ kind: 'line', pts: [ln.from, ln.to], color: ln.color || '#ef4444', dashed: Boolean(ln.dashed) }))
+      : [];
     aiMeasurements = Array.isArray(parsed.measurements) ? parsed.measurements : [];
     aiAngles = Array.isArray(parsed.angles) ? parsed.angles : [];
     state.showAnnotations = true;
