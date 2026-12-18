@@ -143,7 +143,7 @@
   };
 
   const TOOL_STATUS_MAP = {
-    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v1.6 SVG・手書き対応）'],
+    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v1.7 SVG・手書き対応）'],
     inner: ['補助線・塗りモード', '頂点・中点・中心・円周の丸（●）をタップして線を引く／塗る'],
     mark:  ['辺の色分け・記号モード', '辺をタップして色分け・等長（＝）・平行（∥）記号を切替'],
     area:  ['面積・分割モード', '公式・計算結果と高さガイドを表示中（スライダー変更に連動）']
@@ -413,12 +413,12 @@
       lblDimH.textContent = '中心角 ∠AOB（°）';
       lblDimExtra.textContent = '点Pの位置（°）';
       sliderDimW.min = 2.5; sliderDimW.max = 6.8; sliderDimW.step = 0.1;
-      sliderDimH.min = 20; sliderDimH.max = 170; sliderDimH.step = 1;
-      sliderDimExtra.min = -170; sliderDimExtra.max = -10; sliderDimExtra.step = 1;
-      const span = getMinorArcSpanDeg(inscribedState.aDeg, inscribedState.bDeg);
+      sliderDimH.min = 20; sliderDimH.max = 340; sliderDimH.step = 1;
+      sliderDimExtra.min = -180; sliderDimExtra.max = 180; sliderDimExtra.step = 1;
+      const span = normPos360(inscribedState.aDeg - inscribedState.bDeg);
       state.dims.w = Math.round(inscribedState.r * 10) / 10;
       state.dims.h = Math.round(span);
-      state.dims.extra = Math.round(inscribedState.pDeg);
+      state.dims.extra = Math.round(normDeg180(inscribedState.pDeg));
       sliderDimW.value = String(state.dims.w); valDimW.textContent = fmtNum(state.dims.w);
       sliderDimH.value = String(state.dims.h); valDimH.textContent = state.dims.h + '°';
       sliderDimExtra.value = String(state.dims.extra); valDimExtra.textContent = state.dims.extra + '°';
@@ -857,9 +857,13 @@
     if (r <= -180) r += 360;
     return r;
   }
+  function normPos360(d) {
+    let r = d % 360;
+    if (r < 0) r += 360;
+    return r;
+  }
   function getMinorArcSpanDeg(aDeg, bDeg) {
-    let diff = Math.abs(normDeg180(aDeg - bDeg));
-    return diff;
+    return Math.abs(normDeg180(aDeg - bDeg));
   }
   function vecAngleRad(from, to) {
     return Math.atan2(to.y - from.y, to.x - from.x);
@@ -885,6 +889,19 @@
     parent.appendChild(path);
     return { path, midRad: s + diff / 2, deg: Math.round((diff * 180) / Math.PI) };
   }
+  function drawDirectedSectorWedge(parent, cx, cy, startRad, sweepDeg, r, color, opacity, strokeW) {
+    const sweepRad = (sweepDeg * Math.PI) / 180;
+    const endRad = startRad + sweepRad;
+    const largeArc = sweepDeg > 180 ? 1 : 0;
+    const x1 = cx + r * Math.cos(startRad), y1 = cy + r * Math.sin(startRad);
+    const x2 = cx + r * Math.cos(endRad), y2 = cy + r * Math.sin(endRad);
+    const path = el('path', {
+      d: `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`,
+      fill: color, 'fill-opacity': opacity, stroke: color, 'stroke-width': strokeW
+    });
+    parent.appendChild(path);
+    return { path, midRad: startRad + sweepRad / 2 };
+  }
 
   function renderInscribedAngleScene() {
     const r = inscribedState.r * UNIT;
@@ -897,42 +914,53 @@
     const B = { x: O.x + r * Math.cos(bRad), y: O.y + r * Math.sin(bRad) };
     const P = { x: O.x + r * Math.cos(pRad), y: O.y + r * Math.sin(pRad) };
 
+    // B→A（時計回り）を基準の弧ABとして中心角(0〜360°)を算出
+    const centerDegRaw = normPos360(inscribedState.aDeg - inscribedState.bDeg);
+    const centerDeg = Math.round(centerDegRaw);
+    const pFromB = normPos360(inscribedState.pDeg - inscribedState.bDeg);
+    const isOnHighlightedArc = (pFromB > 0 && pFromB < centerDegRaw);
+    const inscDegRaw = isOnHighlightedArc ? (360 - centerDegRaw) / 2 : centerDegRaw / 2;
+    const inscDeg = Math.round(inscDegRaw * 10) / 10;
+
     // 円本体
     layerShapeFill.appendChild(el('circle', { cx: O.x, cy: O.y, r, fill: 'rgba(56,189,248,0.08)', stroke: '#0f172a', 'stroke-width': 2.5 }));
 
-    // 劣弧 AB を強調（下側を通る弧）
-    const ax = A.x, ay = A.y, bx = B.x, by = B.y;
-    let sArc = bRad, eArc = aRad;
-    let diff = eArc - sArc;
-    while (diff < 0) diff += Math.PI * 2;
-    if (diff > Math.PI) {
-      const tmp = sArc; sArc = eArc; eArc = tmp;
-      diff = eArc - sArc;
-      while (diff < 0) diff += Math.PI * 2;
-    }
-    const arcX1 = O.x + r * Math.cos(sArc), arcY1 = O.y + r * Math.sin(sArc);
-    const arcX2 = O.x + r * Math.cos(eArc), arcY2 = O.y + r * Math.sin(eArc);
+    // 基準となる弧 AB（Bから時計回りにAまで）を強調
+    const largeArcAB = centerDegRaw > 180 ? 1 : 0;
     layerMarks.appendChild(el('path', {
-      d: `M ${arcX1} ${arcY1} A ${r} ${r} 0 0 1 ${arcX2} ${arcY2}`,
+      d: `M ${B.x} ${B.y} A ${r} ${r} 0 ${largeArcAB} 1 ${A.x} ${A.y}`,
       fill: 'none', stroke: '#f59e0b', 'stroke-width': 6, 'stroke-linecap': 'round'
     }));
 
-    // 中心角ウェッジ & 円周角ウェッジ
-    const wCenter = drawSectorWedge(layerAreaFill, O.x, O.y, vecAngleRad(O, A), vecAngleRad(O, B), 44, '#f59e0b', '0.38', '2');
-    const wInsc = drawSectorWedge(layerAreaFill, P.x, P.y, vecAngleRad(P, A), vecAngleRad(P, B), 42, '#0284c7', '0.38', '2');
+    // 中心角ウェッジ（B→Aの時計回り） & 円周角ウェッジ（Pの内角）
+    const wCenter = drawDirectedSectorWedge(layerAreaFill, O.x, O.y, bRad, centerDegRaw, 46, '#f59e0b', '0.35', '2');
+    const wInsc = drawSectorWedge(layerAreaFill, P.x, P.y, vecAngleRad(P, A), vecAngleRad(P, B), 42, isOnHighlightedArc ? '#16a34a' : '#0284c7', '0.38', '2');
 
     // 線分 OA, OB（中心角）, PA, PB（円周角）
     layerEdges.appendChild(el('line', { x1: O.x, y1: O.y, x2: A.x, y2: A.y, stroke: '#d97706', 'stroke-width': 2.5, 'stroke-dasharray': '6 4' }));
     layerEdges.appendChild(el('line', { x1: O.x, y1: O.y, x2: B.x, y2: B.y, stroke: '#d97706', 'stroke-width': 2.5, 'stroke-dasharray': '6 4' }));
-    layerEdges.appendChild(el('line', { x1: P.x, y1: P.y, x2: A.x, y2: A.y, stroke: '#0284c7', 'stroke-width': 3.5 }));
-    layerEdges.appendChild(el('line', { x1: P.x, y1: P.y, x2: B.x, y2: B.y, stroke: '#0284c7', 'stroke-width': 3.5 }));
+    const pColor = isOnHighlightedArc ? '#16a34a' : '#0284c7';
+    layerEdges.appendChild(el('line', { x1: P.x, y1: P.y, x2: A.x, y2: A.y, stroke: pColor, 'stroke-width': 3.5 }));
+    layerEdges.appendChild(el('line', { x1: P.x, y1: P.y, x2: B.x, y2: B.y, stroke: pColor, 'stroke-width': 3.5 }));
 
-    const centerDeg = Math.round(getMinorArcSpanDeg(inscribedState.aDeg, inscribedState.bDeg));
-    const inscDeg = Math.round((centerDeg / 2) * 10) / 10;
+    // 直径(180°)のときの視覚的な直角マーク
+    if (Math.abs(centerDeg - 180) <= 1 && Math.abs(inscDeg - 90) <= 1) {
+      drawAngleMark(layerAnnotations, A, P, B, '90°');
+    }
 
     if (state.showAnnotations) {
-      drawPillLabel(layerAnnotations, O.x + 62 * Math.cos(wCenter.midRad), O.y + 62 * Math.sin(wCenter.midRad), centerDeg + '°', '#fef3c7', '#d97706', '#92400e');
-      drawPillLabel(layerAnnotations, P.x + 60 * Math.cos(wInsc.midRad), P.y + 60 * Math.sin(wInsc.midRad), inscDeg + '°', '#e0f2fe', '#0284c7', '#075985');
+      drawPillLabel(layerAnnotations, O.x + 64 * Math.cos(wCenter.midRad), O.y + 64 * Math.sin(wCenter.midRad), centerDeg + '°', '#fef3c7', '#d97706', '#92400e');
+      if (Math.abs(centerDeg - 180) > 1) {
+        drawPillLabel(
+          layerAnnotations,
+          P.x + 60 * Math.cos(wInsc.midRad),
+          P.y + 60 * Math.sin(wInsc.midRad),
+          inscDeg + '°',
+          isOnHighlightedArc ? '#dcfce7' : '#e0f2fe',
+          pColor,
+          isOnHighlightedArc ? '#166534' : '#075985'
+        );
+      }
     }
 
     // 中心点 O
@@ -941,7 +969,7 @@
       layerLabels.appendChild(el('text', { x: O.x - 18, y: O.y + 4, fill: '#15803d', 'font-size': 18, 'font-weight': '800' }, 'O'));
     }
 
-    // ドラッグ可能な点 A, B, P
+    // ドラッグ可能な点 A, B, P（全円周360°シームレス移動）
     const addCircleHandle = (pt, key, color, label, offsetR = 24) => {
       const ang = vecAngleRad(O, pt);
       if (state.toolMode === 'move') {
@@ -971,12 +999,24 @@
     };
     addCircleHandle(A, 'A', '#f59e0b', 'A');
     addCircleHandle(B, 'B', '#f59e0b', 'B');
-    addCircleHandle(P, 'P', '#0284c7', 'P');
+    addCircleHandle(P, 'P', pColor, 'P');
+
+    // 角の分類ラベル
+    let kindTag = '';
+    if (Math.abs(centerDeg - 180) <= 1) kindTag = '（直径）';
+    else if (centerDeg === 90) kindTag = '（直角）';
+    else if (centerDeg < 90) kindTag = '（鋭角）';
+    else if (centerDeg < 180) kindTag = '（鈍角）';
+    else kindTag = '（180°超）';
 
     // 下部HUD表示
     areaHud.classList.remove('hidden');
-    areaHudFormula.textContent = `中心角 ∠AOB = ${centerDeg}°`;
-    areaHudValue.textContent = `円周角 ∠APB = ${inscDeg}°（ちょうど半分）`;
+    areaHudFormula.textContent = `中心角 ∠AOB = ${centerDeg}° ${kindTag}`;
+    if (isOnHighlightedArc) {
+      areaHudValue.textContent = `反対側: ∠APB = ${inscDeg}°（補角: 180°-${Math.round((centerDegRaw / 2) * 10) / 10}°）`;
+    } else {
+      areaHudValue.textContent = `円周角 ∠APB = ${inscDeg}°（ちょうど半分）`;
+    }
   }
 
   function renderTriAnglesExtras() {
@@ -1529,18 +1569,26 @@
     if (typeof customDragging === 'object' && customDragging.kind === 'inscribedPt') {
       const p = svgCoords(ev);
       const dx = p.x - CX, dy = p.y - CY;
-      let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
       if (customDragging.key === 'P') {
-        // 優弧側（上側 -170° 〜 -10°）を動くように制限
-        if (deg > 0) deg = (deg > 90) ? -170 : -10;
-        inscribedState.pDeg = Math.round(clamp(deg, -170, -10));
+        // 全円周360°をシームレスに移動可能（A/Bの真上2°未満だけ回避）
+        let pNext = Math.round(deg);
+        if (Math.abs(normDeg180(pNext - inscribedState.aDeg)) < 2) pNext = inscribedState.aDeg + 3;
+        if (Math.abs(normDeg180(pNext - inscribedState.bDeg)) < 2) pNext = inscribedState.bDeg - 3;
+        inscribedState.pDeg = normDeg180(pNext);
       } else if (customDragging.key === 'A') {
-        // 下側左側 (95° 〜 172°)
-        inscribedState.aDeg = Math.round(clamp(deg < 0 ? 172 : deg, 95, 172));
+        // 全円周360°を移動可能（中心角10°〜350°を維持）
+        const span = normPos360(deg - inscribedState.bDeg);
+        if (span >= 10 && span <= 350) {
+          inscribedState.aDeg = Math.round(normDeg180(deg));
+        }
         inscribedState.r = Math.round(clamp(Math.hypot(dx, dy) / UNIT, 2.5, 6.8) * 10) / 10;
       } else if (customDragging.key === 'B') {
-        // 下側右側 (8° 〜 85°)
-        inscribedState.bDeg = Math.round(clamp(deg < 0 ? 8 : deg, 8, 85));
+        // 全円周360°を移動可能（中心角10°〜350°を維持）
+        const span = normPos360(inscribedState.aDeg - deg);
+        if (span >= 10 && span <= 350) {
+          inscribedState.bDeg = Math.round(normDeg180(deg));
+        }
         inscribedState.r = Math.round(clamp(Math.hypot(dx, dy) / UNIT, 2.5, 6.8) * 10) / 10;
       }
       syncDimensionUI();
@@ -1795,10 +1843,10 @@
     }
     if (state.shapeType === 'inscribed_angle') {
       inscribedState.r = clamp(wv, 2.5, 6.8);
-      const half = clamp(hv, 20, 170) / 2;
-      inscribedState.aDeg = Math.round(90 + half);
-      inscribedState.bDeg = Math.round(90 - half);
-      inscribedState.pDeg = Math.round(clamp(ev, -170, -10));
+      const half = clamp(hv, 20, 340) / 2;
+      inscribedState.aDeg = normDeg180(90 + half);
+      inscribedState.bDeg = normDeg180(90 - half);
+      inscribedState.pDeg = normDeg180(clamp(ev, -180, 180));
       syncDimensionUI();
       renderAll();
       return;
