@@ -119,7 +119,7 @@
   };
 
   const TOOL_STATUS_MAP = {
-    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v2.5 SVG・手書き対応）'],
+    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v2.6 SVG・手書き対応）'],
     inner: ['補助線・塗りモード', '頂点・中点・中心・円周の丸（●）をタップして線を引く／塗る'],
     mark:  ['辺の色分け・記号モード', '辺をタップして色分け・等長（＝）・平行（∥）記号を切替'],
     area:  ['面積・分割モード', '公式・計算結果と高さガイドを表示中（スライダー変更に連動）']
@@ -1307,36 +1307,78 @@
     return (Math.asin(sin) * 180) / Math.PI <= tolDeg;
   }
 
+  function drawAutoEqualTick(parent, p1, p2, count = 2, color = '#ef4444') {
+    const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+    const dx = p2.x - p1.x, dy = p2.y - p1.y, len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
+    const offsets = count === 1 ? [0] : [-4.5, 4.5];
+    offsets.forEach(off => {
+      const cx = mx + ux * off, cy = my + uy * off;
+      parent.appendChild(el('line', {
+        x1: cx - nx * 9, y1: cy - ny * 9,
+        x2: cx + nx * 9, y2: cy + ny * 9,
+        stroke: color, 'stroke-width': 3.2, 'stroke-linecap': 'round'
+      }));
+    });
+  }
+
+  function drawAutoParallelArrow(parent, p1, p2, color = '#0284c7') {
+    const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+    const dx = p2.x - p1.x, dy = p2.y - p1.y, len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
+    const pts = `${mx - ux * 7 - nx * 7},${my - uy * 7 - ny * 7} ${mx + ux * 7},${my + uy * 7} ${mx - ux * 7 + nx * 7},${my - uy * 7 + ny * 7}`;
+    parent.appendChild(el('polyline', {
+      points: pts, fill: 'none', stroke: color, 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'
+    }));
+  }
+
   function detectSpecialShape() {
     const t = state.shapeType;
     if (t === 'sector') {
       const deg = Math.round(state.dims.extra);
-      if (Math.abs(deg - 180) <= 1) return { label: '✨ 半円（180°）', isPrimary: true };
-      if (Math.abs(deg - 90) <= 1) return { label: '✨ 四分円（90°）', isPrimary: false };
+      if (Math.abs(deg - 180) <= 1) return { label: '✨ 半円（180°）！！', isPrimary: true, equalEdges: [], rightVerts: [], parallelEdges: [] };
+      if (Math.abs(deg - 90) <= 1) return { label: '✨ 四分円（90°）！！', isPrimary: false, equalEdges: [], rightVerts: [], parallelEdges: [] };
       return null;
     }
 
     if ((t === 'triangle' || t === 'right_tri' || t === 'isosceles' || t === 'tri_angles') && vertices.length === 3) {
       const [A, B, C] = vertices;
+      // edges: 0=A-B, 1=B-C, 2=C-A
       const lens = [edgeLen(A, B), edgeLen(B, C), edgeLen(C, A)];
       const maxL = Math.max(...lens), minL = Math.min(...lens);
       if (minL < 10) return null;
       const angs = [angleDegAt(B, A, C), angleDegAt(A, B, C), angleDegAt(A, C, B)];
-      const isRight = angs.some(a => Math.abs(a - 90) <= 3.2);
+      const rightVerts = [];
+      angs.forEach((a, idx) => { if (Math.abs(a - 90) <= 3.2) rightVerts.push(idx); });
+      const isRight = rightVerts.length > 0;
       const isEqui = (maxL / minL) <= 1.055;
-      const isIso = Math.abs(lens[0] - lens[1]) / maxL <= 0.045 ||
-                    Math.abs(lens[1] - lens[2]) / maxL <= 0.045 ||
-                    Math.abs(lens[2] - lens[0]) / maxL <= 0.045;
 
-      if (isEqui) return { label: '✨ 正三角形！', isPrimary: true };
-      if (isRight && isIso) return { label: '✨ 直角二等辺三角形！', isPrimary: true };
-      if (isRight && t !== 'right_tri') return { label: '✨ 直角三角形！', isPrimary: false };
-      if (isIso && t !== 'isosceles') return { label: '✨ 二等辺三角形！', isPrimary: false };
+      let eqPair = [];
+      if (!isEqui) {
+        if (Math.abs(lens[0] - lens[2]) / maxL <= 0.045) eqPair = [0, 2];      // AB = CA
+        else if (Math.abs(lens[0] - lens[1]) / maxL <= 0.045) eqPair = [0, 1]; // AB = BC
+        else if (Math.abs(lens[1] - lens[2]) / maxL <= 0.045) eqPair = [1, 2]; // BC = CA
+      }
+      const isIso = eqPair.length > 0;
+
+      if (isEqui) {
+        return { label: '✨ 正三角形！！', isPrimary: true, equalEdges: [{ idx: 0, cnt: 2 }, { idx: 1, cnt: 2 }, { idx: 2, cnt: 2 }], rightVerts: [], parallelEdges: [] };
+      }
+      if (isRight && isIso) {
+        return { label: '✨ 直角二等辺三角形！！', isPrimary: true, equalEdges: eqPair.map(i => ({ idx: i, cnt: 2 })), rightVerts, parallelEdges: [] };
+      }
+      if (isRight && t !== 'right_tri') {
+        return { label: '✨ 直角三角形！！', isPrimary: false, equalEdges: [], rightVerts, parallelEdges: [] };
+      }
+      if (isIso && t !== 'isosceles') {
+        return { label: '✨ 二等辺三角形！！', isPrimary: false, equalEdges: eqPair.map(i => ({ idx: i, cnt: 2 })), rightVerts: [], parallelEdges: [] };
+      }
       return null;
     }
 
     if ((t === 'quad' || t === 'rect' || t === 'rhombus' || t === 'parallelogram') && vertices.length === 4) {
       const [p0, p1, p2, p3] = vertices;
+      // edges: 0=p0-p1, 1=p1-p2, 2=p2-p3, 3=p3-p0
       const lens = [edgeLen(p0, p1), edgeLen(p1, p2), edgeLen(p2, p3), edgeLen(p3, p0)];
       const maxL = Math.max(...lens), minL = Math.min(...lens);
       if (minL < 10) return null;
@@ -1349,14 +1391,68 @@
       const par0 = areParallel(p0, p1, p3, p2, 4.2);
       const par1 = areParallel(p1, p2, p0, p3, 4.2);
 
-      if (isRhombus && isRect) return { label: '✨ 正方形！', isPrimary: true };
-      if (isRhombus && t !== 'rhombus') return { label: '✨ ひし形！', isPrimary: true };
-      if (isRect && t !== 'rect') return { label: '✨ 長方形！', isPrimary: true };
-      if (par0 && par1 && t !== 'parallelogram' && t !== 'rect' && t !== 'rhombus') return { label: '✨ 平行四辺形！', isPrimary: false };
-      if ((par0 || par1) && t === 'quad') return { label: '✨ 台形！', isPrimary: false };
+      if (isRhombus && isRect) {
+        return {
+          label: '✨ 正方形！！', isPrimary: true,
+          equalEdges: [{ idx: 0, cnt: 2 }, { idx: 1, cnt: 2 }, { idx: 2, cnt: 2 }, { idx: 3, cnt: 2 }],
+          rightVerts: [0, 1, 2, 3], parallelEdges: []
+        };
+      }
+      if (isRhombus && t !== 'rhombus') {
+        return {
+          label: '✨ ひし形！！', isPrimary: true,
+          equalEdges: [{ idx: 0, cnt: 2 }, { idx: 1, cnt: 2 }, { idx: 2, cnt: 2 }, { idx: 3, cnt: 2 }],
+          rightVerts: [], parallelEdges: []
+        };
+      }
+      if (isRect && t !== 'rect') {
+        return {
+          label: '✨ 長方形！！', isPrimary: true,
+          equalEdges: [{ idx: 0, cnt: 1 }, { idx: 2, cnt: 1 }, { idx: 1, cnt: 2 }, { idx: 3, cnt: 2 }],
+          rightVerts: [0, 1, 2, 3], parallelEdges: []
+        };
+      }
+      if (par0 && par1 && t !== 'parallelogram' && t !== 'rect' && t !== 'rhombus') {
+        return {
+          label: '✨ 平行四辺形！！', isPrimary: false,
+          equalEdges: [{ idx: 0, cnt: 1 }, { idx: 2, cnt: 1 }, { idx: 1, cnt: 2 }, { idx: 3, cnt: 2 }],
+          rightVerts: [], parallelEdges: [0, 2]
+        };
+      }
+      if ((par0 || par1) && t === 'quad') {
+        return {
+          label: '✨ 台形！！', isPrimary: false,
+          equalEdges: [], rightVerts: [], parallelEdges: par0 ? [0, 2] : [1, 3]
+        };
+      }
       return null;
     }
     return null;
+  }
+
+  function drawSpecialShapeMarks(res) {
+    if (!res || !edges || !vertices) return;
+    // 等長マーク（手動markと重複しない辺に自動描画）
+    (res.equalEdges || []).forEach(item => {
+      const e = edges[item.idx];
+      if (!e || e.mark === 'equal') return;
+      drawAutoEqualTick(layerMarks, vertices[e.i1], vertices[e.i2], item.cnt, '#ef4444');
+    });
+    // 平行マーク
+    (res.parallelEdges || []).forEach(edgeIdx => {
+      const e = edges[edgeIdx];
+      if (!e || e.mark === 'parallel') return;
+      drawAutoParallelArrow(layerMarks, vertices[e.i1], vertices[e.i2], '#0284c7');
+    });
+    // 直角マーク
+    (res.rightVerts || []).forEach(vIdx => {
+      const n = vertices.length;
+      if (n < 3) return;
+      const pPrev = vertices[(vIdx - 1 + n) % n];
+      const pCur = vertices[vIdx];
+      const pNext = vertices[(vIdx + 1) % n];
+      drawAngleMark(layerMarks, pPrev, pCur, pNext, '90°');
+    });
   }
 
   function updateSpecialShapeBadge() {
@@ -1367,11 +1463,11 @@
       lastSpecialLabel = '';
       return;
     }
+    drawSpecialShapeMarks(res);
     specialBadge.textContent = res.label;
     specialBadge.classList.toggle('special-sub', !res.isPrimary);
     if (lastSpecialLabel !== res.label) {
       specialBadge.classList.remove('hidden');
-      // 再アニメーション用
       specialBadge.style.animation = 'none';
       void specialBadge.offsetWidth;
       specialBadge.style.animation = '';
