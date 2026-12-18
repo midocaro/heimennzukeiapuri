@@ -143,7 +143,7 @@
   };
 
   const TOOL_STATUS_MAP = {
-    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v2.1 SVG・手書き対応）'],
+    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v2.2 SVG・手書き対応）'],
     inner: ['補助線・塗りモード', '頂点・中点・中心・円周の丸（●）をタップして線を引く／塗る'],
     mark:  ['辺の色分け・記号モード', '辺をタップして色分け・等長（＝）・平行（∥）記号を切替'],
     area:  ['面積・分割モード', '公式・計算結果と高さガイドを表示中（スライダー変更に連動）']
@@ -1750,6 +1750,38 @@
     '- 図や問題文に書かれた辺の長さ・半径・直径・高さ・中心角・角度・直角記号（⊥）は漏れなく dimensions / measurements / angles に入れる。'
   ].join('\n');
 
+  function waitMs(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  async function fetchAvailableModelsBrowser(apiKey, isFast) {
+    const fallback = isFast
+      ? ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash']
+      : ['gemini-pro-latest', 'gemini-flash-latest', 'gemini-2.5-pro'];
+    try {
+      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(apiKey));
+      if (!res.ok) return fallback;
+      const json = await res.json();
+      const ex = /(embedding|imagen|veo|tts|audio|robotics|computer-use|aqa|gemma|learnlm|live)/i;
+      const cands = ((json && json.models) || [])
+        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && m.name && m.name.startsWith('models/gemini') && !ex.test(m.name))
+        .map(m => m.name.replace(/^models\//, ''));
+      if (!cands.length) return fallback;
+      cands.sort((a, b) => {
+        const sc = n => (/flash/i.test(n) ? (isFast ? 120 : 80) : 0) +
+                        (isFast && /lite/i.test(n) ? 20 : 0) +
+                        (!isFast && /pro/i.test(n) ? 130 : 0) +
+                        (!/(preview|exp|thinking)/i.test(n) ? 30 : 0) +
+                        (/latest/i.test(n) ? 15 : 0) +
+                        (parseFloat(((n.match(/gemini-(\d+(?:\.\d+)?)/i) || [0, 0])[1]) || 0) * 15);
+        return sc(b) - sc(a);
+      });
+      return cands.slice(0, 6);
+    } catch (e) {
+      return fallback;
+    }
+  }
+
   async function postGeminiBrowser(apiKey, model, base64, mimeType, disableThinking) {
     const genConfig = { temperature: 0.1, responseMimeType: 'application/json' };
     if (disableThinking) genConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -1764,22 +1796,56 @@
     const isFast = speedMode !== 'accurate';
     const cacheKey = isFast ? 'plane2d_ai_model_fast' : 'plane2d_ai_model_accurate';
     const cachedModel = SafeStorage.get(cacheKey, '').trim();
-    const directModels = isFast ? ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'] : ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-flash-latest'];
-    const queue = []; if (cachedModel) queue.push(cachedModel);
+    const directModels = isFast
+      ? ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash']
+      : ['gemini-pro-latest', 'gemini-flash-latest', 'gemini-2.5-pro'];
+
+    const queue = [];
+    if (cachedModel) queue.push(cachedModel);
     directModels.forEach(m => { if (!queue.includes(m)) queue.push(m); });
+
     const errors = [];
-    for (const model of queue) {
-      let res = await postGeminiBrowser(apiKey, model, base64, mimeType, isFast);
-      if (isFast && res.status === 400 && /thinking/i.test(res.text)) res = await postGeminiBrowser(apiKey, model, base64, mimeType, false);
-      if (res.ok) {
-        const d = JSON.parse(res.text);
-        const t = d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts && d.candidates[0].content.parts[0] && d.candidates[0].content.parts[0].text;
-        if (t) { SafeStorage.set(cacheKey, model); lastAiDebugText = '【使用モデル】' + model + ' (' + (isFast ? '高速' : '高精度') + ')\n\n' + t; return t; }
-      } else {
-        if (model === cachedModel) SafeStorage.remove(cacheKey);
-        errors.push('[' + model + '] HTTP ' + res.status);
+    const tryModels = async (list) => {
+      for (const model of list) {
+        let res = await postGeminiBrowser(apiKey, model, base64, mimeType, isFast);
+        // 思考設定非対応の400エラーなら thinkingConfig なしで再試行
+        if (isFast && res.status === 400 && /thinking/i.test(res.text)) {
+          res = await postGeminiBrowser(apiKey, model, base64, mimeType, false);
+        }
+        // 一時過負荷(503)の場合は1.2秒待って1回だけリトライ
+        if (res.status === 503) {
+          await waitMs(1200);
+          res = await postGeminiBrowser(apiKey, model, base64, mimeType, isFast);
+          if (isFast && res.status === 400 && /thinking/i.test(res.text)) {
+            res = await postGeminiBrowser(apiKey, model, base64, mimeType, false);
+          }
+        }
+        if (res.ok) {
+          const d = JSON.parse(res.text);
+          const t = d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts && d.candidates[0].content.parts[0] && d.candidates[0].content.parts[0].text;
+          if (t) {
+            SafeStorage.set(cacheKey, model);
+            lastAiDebugText = '【使用モデル】' + model + ' (' + (isFast ? '高速' : '高精度') + ')\n\n' + t;
+            return t;
+          }
+        } else {
+          if (model === cachedModel || res.status === 404) SafeStorage.remove(cacheKey);
+          errors.push('[' + model + '] HTTP ' + res.status);
+        }
       }
+      return null;
+    };
+
+    let result = await tryModels(queue);
+    if (result) return result;
+
+    // 固定候補がすべて失敗（404/503等）した場合、APIから利用可能モデル一覧を動的取得して自動フォールバック
+    const dynamicModels = (await fetchAvailableModelsBrowser(apiKey, isFast)).filter(m => !queue.includes(m));
+    if (dynamicModels.length) {
+      result = await tryModels(dynamicModels);
+      if (result) return result;
     }
+
     throw new Error(errors.join('\n') || 'Gemini APIリクエストに失敗しました');
   }
 
