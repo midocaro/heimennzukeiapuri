@@ -23,20 +23,6 @@
     }
   };
 
-  function getSharedApiKey() {
-    const k = SafeStorage.get('ksystem_gemini_key', '').trim();
-    if (k) return k;
-    return SafeStorage.get('solid3d_gemini_key', '').trim();
-  }
-  function setSharedApiKey(val) {
-    const clean = String(val || '').trim();
-    if (clean) {
-      SafeStorage.set('ksystem_gemini_key', clean);
-    } else {
-      SafeStorage.remove('ksystem_gemini_key');
-    }
-  }
-
   class SoundFX {
     constructor() { this.enabled = SafeStorage.get('plane2d_sound', '1') === '1'; this.ctx = null; }
     ensure() {
@@ -89,17 +75,11 @@
   const statusPill = document.getElementById('status-pill');
   const guideBanner = document.getElementById('guide-banner');
   const areaHud = document.getElementById('area-hud');
+  const specialBadge = document.getElementById('special-shape-badge');
+  let lastSpecialLabel = '';
   const areaHudFormula = document.getElementById('area-hud-formula');
   const areaHudValue = document.getElementById('area-hud-value');
   const btnSound = document.getElementById('btn-sound');
-
-  const aiModal = document.getElementById('ai-modal');
-  const inputGeminiKey = document.getElementById('input-gemini-key');
-  const inputAiCamera = document.getElementById('input-ai-camera');
-  const aiLoadingOverlay = document.getElementById('ai-loading-overlay');
-  const aiLoadingSub = document.getElementById('ai-loading-sub');
-  const aiKeyStatus = document.getElementById('ai-key-status');
-  const btnReanalyzeAccurate = document.getElementById('btn-ai-reanalyze-accurate');
 
   const btnLockDraw = document.getElementById('btn-lock-draw');
   const drawCanvas = document.getElementById('draw-overlay-canvas');
@@ -119,11 +99,6 @@
   const sliderDimH = document.getElementById('slider-dim-h');
   const sliderDimExtra = document.getElementById('slider-dim-extra');
 
-  const inputCamera = document.getElementById('input-camera');
-  const arBgLayer = document.getElementById('ar-bg-layer');
-  const arBgImage = document.getElementById('ar-bg-image');
-  const arControls = document.getElementById('ar-controls');
-
   const DEFAULT_DIMS = {
     triangle:      { w: 8, h: 6, extra: -1 },
     right_tri:     { w: 8, h: 6, extra: 0 },
@@ -133,6 +108,7 @@
     rect:          { w: 9, h: 5, extra: 0 },
     square:        { w: 7, h: 7, extra: 0 },
     parallelogram: { w: 8, h: 5, extra: 2.5 },
+    rhombus:       { w: 10, h: 6, extra: 0 },
     circle:          { w: 5, h: 5, extra: 0 },
     sector:          { w: 6, h: 6, extra: 120 },
     lines2:          { w: 55, h: 0, extra: 0 },
@@ -143,7 +119,7 @@
   };
 
   const TOOL_STATUS_MAP = {
-    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v2.3 SVG・手書き対応）'],
+    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v2.5 SVG・手書き対応）'],
     inner: ['補助線・塗りモード', '頂点・中点・中心・円周の丸（●）をタップして線を引く／塗る'],
     mark:  ['辺の色分け・記号モード', '辺をタップして色分け・等長（＝）・平行（∥）記号を切替'],
     area:  ['面積・分割モード', '公式・計算結果と高さガイドを表示中（スライダー変更に連動）']
@@ -164,11 +140,9 @@
     showAreaHint: true,
     autoMeasure: false,
     dims: { w: 8, h: 6, extra: -1 },
-    aiSpeedMode: SafeStorage.get('plane2d_ai_speed_mode', 'fast') === 'accurate' ? 'accurate' : 'fast',
     isDrawLocked: false,
     drawColor: '#ef4444',
-    drawSize: 6,
-    arVisible: true
+    drawSize: 6
   };
 
   // 図形データ
@@ -177,11 +151,6 @@
   let centerPt = null; // 円・おうぎ形の中心
   let innerItems = []; // [{ kind: 'line'|'triangle', pts: [token], color, dashed }]
   let selectedSnap = [];
-  let aiMeasurements = []; // [{ from, to, text }]
-  let aiAngles = [];       // [{ p1, vertex, p2, text }]
-  let lastAiImageFile = null;
-  let lastAiDebugText = '';
-  const btnShowAiDebug = document.getElementById('btn-ai-show-debug');
   let customDragging = null;
   // 2本線・3本線用の角ハイライト（true=濃い、false=薄い）
   let angleWedgeStates = {};
@@ -364,6 +333,16 @@
       dimRowH.classList.add('hidden');
       dimRowExtra.classList.add('hidden');
       sliderDimW.min = 2; sliderDimW.max = 12; sliderDimW.step = 0.5;
+    } else if (t === 'rhombus') {
+      lblDimW.textContent = '横の対角線 BD'; lblDimH.textContent = '縦の対角線 AC';
+      dimRowExtra.classList.add('hidden');
+      sliderDimW.min = 2; sliderDimW.max = 16; sliderDimW.step = 0.5;
+      sliderDimH.min = 2; sliderDimH.max = 12; sliderDimH.step = 0.5;
+    } else if (t === 'rhombus') {
+      const d1 = Math.hypot(vertices[2].x - vertices[0].x, vertices[2].y - vertices[0].y) / UNIT;
+      const d2 = Math.hypot(vertices[3].x - vertices[1].x, vertices[3].y - vertices[1].y) / UNIT;
+      formula = `対角線 ${fmtNum(d2)} × ${fmtNum(d1)} ÷ 2`;
+      val = `面積 ≈ ${fmtNum(d1 * d2 / 2)} cm²`;
     } else if (t === 'parallelogram') {
       lblDimW.textContent = '底辺 BC'; lblDimH.textContent = '高さ'; lblDimExtra.textContent = '傾き（横ズレ）';
       sliderDimW.min = 2; sliderDimW.max = 14; sliderDimW.step = 0.5;
@@ -459,8 +438,6 @@
     state.shapeType = type;
     if (!preserveOverlays) {
       innerItems = [];
-      aiMeasurements = [];
-      aiAngles = [];
       angleWedgeStates = {};
       resetLineState(type);
       if (type === 'inscribed_angle') {
@@ -555,6 +532,18 @@
         { label: 'D', x: CX + hs, y: CY - hs, draggable: true },
         { label: 'C', x: CX + hs, y: CY + hs, draggable: true },
         { label: 'B', x: CX - hs, y: CY + hs, draggable: true }
+      ];
+      edges = [
+        { i1: 0, i2: 1, colorIdx: 0, mark: 'equal' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'equal' },
+        { i1: 2, i2: 3, colorIdx: 0, mark: 'equal' }, { i1: 3, i2: 0, colorIdx: 0, mark: 'equal' }
+      ];
+    } else if (type === 'rhombus') {
+      // ひし形：対角線が直交、4辺すべて等長
+      vertices = [
+        { label: 'A', x: CX, y: CY - hh, draggable: true },
+        { label: 'D', x: CX + hw, y: CY, draggable: true },
+        { label: 'C', x: CX, y: CY + hh, draggable: true },
+        { label: 'B', x: CX - hw, y: CY, draggable: true }
       ];
       edges = [
         { i1: 0, i2: 1, colorIdx: 0, mark: 'equal' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'equal' },
@@ -1124,10 +1113,12 @@
     if (t === 'lines2' || t === 'lines3' || t === 'lines3_parallel') {
       renderIntersectingLinesScene();
       updateAreaHUD();
+      updateSpecialShapeBadge();
       updatePointProgressHUD();
       return;
     } else if (t === 'inscribed_angle') {
       renderInscribedAngleScene();
+      updateSpecialShapeBadge();
       updatePointProgressHUD();
       return;
     } else if (t === 'circle') {
@@ -1144,11 +1135,19 @@
     } else if (t === 'sector') {
       const r = state.dims.w * UNIT;
       const deg = Math.max(20, Math.min(340, state.dims.extra));
+      const rad = (deg * Math.PI) / 180;
+      const a0 = -rad / 2 - Math.PI / 2;
       const largeArc = deg > 180 ? 1 : 0;
       const d = `M ${centerPt.x} ${centerPt.y} L ${vertices[0].x} ${vertices[0].y} A ${r} ${r} 0 ${largeArc} 1 ${vertices[1].x} ${vertices[1].y} Z`;
       layerShapeFill.appendChild(el('path', { d, fill: 'rgba(56,189,248,0.2)', stroke: '#0f172a', 'stroke-width': 3 }));
       if (state.showAnnotations) {
-        drawAngleMark(layerAnnotations, vertices[0], centerPt, vertices[1], Math.round(deg) + '°');
+        if (Math.abs(deg - 90) < 0.5) {
+          drawAngleMark(layerAnnotations, vertices[0], centerPt, vertices[1], '90°');
+          drawPillLabel(layerAnnotations, centerPt.x, centerPt.y - 46, '90°', '#fef3c7', '#ea580c', '#9a3412');
+        } else {
+          drawDirectedSectorWedge(layerAreaFill, centerPt.x, centerPt.y, a0, deg, 34, '#ea580c', '0.22', '2.5');
+          drawPillLabel(layerAnnotations, centerPt.x, centerPt.y - 52, Math.round(deg) + '°', '#fef3c7', '#ea580c', '#9a3412');
+        }
       }
       if (state.autoMeasure && state.showAnnotations) {
         const mx = (centerPt.x + vertices[0].x) / 2;
@@ -1169,7 +1168,11 @@
       }
       // 面積モードの補助線
       if (state.toolMode === 'area' && state.showAreaHint) {
-        if (t === 'triangle' || t === 'isosceles' || t === 'equilateral' || t === 'parallelogram') {
+        if (t === 'rhombus') {
+          layerAreaFill.appendChild(el('line', { x1: vertices[0].x, y1: vertices[0].y, x2: vertices[2].x, y2: vertices[2].y, stroke: '#16a34a', 'stroke-width': 2.5, 'stroke-dasharray': '6 4' }));
+          layerAreaFill.appendChild(el('line', { x1: vertices[1].x, y1: vertices[1].y, x2: vertices[3].x, y2: vertices[3].y, stroke: '#16a34a', 'stroke-width': 2.5, 'stroke-dasharray': '6 4' }));
+          drawAngleMark(layerAreaFill, vertices[0], { x: CX, y: CY }, vertices[1], '90°');
+        } else if (t === 'triangle' || t === 'isosceles' || t === 'equilateral' || t === 'parallelogram') {
           const topP = vertices[0];
           const baseY = t === 'triangle' ? vertices[1].y : vertices[2].y;
           layerAreaFill.appendChild(el('line', { x1: topP.x, y1: topP.y, x2: topP.x, y2: baseY, stroke: '#16a34a', 'stroke-width': 2.5, 'stroke-dasharray': '6 4' }));
@@ -1232,19 +1235,6 @@
       }
     });
 
-    // 3. AI長さ・角度
-    if (state.showAnnotations) {
-      aiMeasurements.forEach(m => {
-        const p1 = resolvePoint(m.from), p2 = resolvePoint(m.to);
-        if (p1 && p2) {
-          drawPillLabel(layerAnnotations, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2, m.text);
-        }
-      });
-      aiAngles.forEach(a => {
-        drawAngleMark(layerAnnotations, resolvePoint(a.p1), resolvePoint(a.vertex), resolvePoint(a.p2), a.text);
-      });
-    }
-
     // 4. スナップ点（補助線モード）
     svgStage.classList.toggle('mode-inner', state.toolMode === 'inner');
     if (state.toolMode === 'inner') {
@@ -1289,11 +1279,107 @@
 
     if (t === 'tri_angles') {
       renderTriAnglesExtras();
+      updateSpecialShapeBadge();
       updatePointProgressHUD();
       return;
     }
     updateAreaHUD();
+    updateSpecialShapeBadge();
     updatePointProgressHUD();
+  }
+
+
+  function edgeLen(a, b) {
+    return Math.hypot(b.x - a.x, b.y - a.y);
+  }
+  function angleDegAt(p1, v, p2) {
+    const v1x = p1.x - v.x, v1y = p1.y - v.y;
+    const v2x = p2.x - v.x, v2y = p2.y - v.y;
+    const m = (Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y)) || 1;
+    const cos = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / m));
+    return (Math.acos(cos) * 180) / Math.PI;
+  }
+  function areParallel(a, b, c, d, tolDeg = 4) {
+    const v1x = b.x - a.x, v1y = b.y - a.y;
+    const v2x = d.x - c.x, v2y = d.y - c.y;
+    const m = (Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y)) || 1;
+    const sin = Math.min(1, Math.abs(v1x * v2y - v1y * v2x) / m);
+    return (Math.asin(sin) * 180) / Math.PI <= tolDeg;
+  }
+
+  function detectSpecialShape() {
+    const t = state.shapeType;
+    if (t === 'sector') {
+      const deg = Math.round(state.dims.extra);
+      if (Math.abs(deg - 180) <= 1) return { label: '✨ 半円（180°）', isPrimary: true };
+      if (Math.abs(deg - 90) <= 1) return { label: '✨ 四分円（90°）', isPrimary: false };
+      return null;
+    }
+
+    if ((t === 'triangle' || t === 'right_tri' || t === 'isosceles' || t === 'tri_angles') && vertices.length === 3) {
+      const [A, B, C] = vertices;
+      const lens = [edgeLen(A, B), edgeLen(B, C), edgeLen(C, A)];
+      const maxL = Math.max(...lens), minL = Math.min(...lens);
+      if (minL < 10) return null;
+      const angs = [angleDegAt(B, A, C), angleDegAt(A, B, C), angleDegAt(A, C, B)];
+      const isRight = angs.some(a => Math.abs(a - 90) <= 3.2);
+      const isEqui = (maxL / minL) <= 1.055;
+      const isIso = Math.abs(lens[0] - lens[1]) / maxL <= 0.045 ||
+                    Math.abs(lens[1] - lens[2]) / maxL <= 0.045 ||
+                    Math.abs(lens[2] - lens[0]) / maxL <= 0.045;
+
+      if (isEqui) return { label: '✨ 正三角形！', isPrimary: true };
+      if (isRight && isIso) return { label: '✨ 直角二等辺三角形！', isPrimary: true };
+      if (isRight && t !== 'right_tri') return { label: '✨ 直角三角形！', isPrimary: false };
+      if (isIso && t !== 'isosceles') return { label: '✨ 二等辺三角形！', isPrimary: false };
+      return null;
+    }
+
+    if ((t === 'quad' || t === 'rect' || t === 'rhombus' || t === 'parallelogram') && vertices.length === 4) {
+      const [p0, p1, p2, p3] = vertices;
+      const lens = [edgeLen(p0, p1), edgeLen(p1, p2), edgeLen(p2, p3), edgeLen(p3, p0)];
+      const maxL = Math.max(...lens), minL = Math.min(...lens);
+      if (minL < 10) return null;
+      const angs = [
+        angleDegAt(p3, p0, p1), angleDegAt(p0, p1, p2),
+        angleDegAt(p1, p2, p3), angleDegAt(p2, p3, p0)
+      ];
+      const isRhombus = (maxL / minL) <= 1.055;
+      const isRect = angs.every(a => Math.abs(a - 90) <= 3.8);
+      const par0 = areParallel(p0, p1, p3, p2, 4.2);
+      const par1 = areParallel(p1, p2, p0, p3, 4.2);
+
+      if (isRhombus && isRect) return { label: '✨ 正方形！', isPrimary: true };
+      if (isRhombus && t !== 'rhombus') return { label: '✨ ひし形！', isPrimary: true };
+      if (isRect && t !== 'rect') return { label: '✨ 長方形！', isPrimary: true };
+      if (par0 && par1 && t !== 'parallelogram' && t !== 'rect' && t !== 'rhombus') return { label: '✨ 平行四辺形！', isPrimary: false };
+      if ((par0 || par1) && t === 'quad') return { label: '✨ 台形！', isPrimary: false };
+      return null;
+    }
+    return null;
+  }
+
+  function updateSpecialShapeBadge() {
+    if (!specialBadge) return;
+    const res = detectSpecialShape();
+    if (!res) {
+      specialBadge.classList.add('hidden');
+      lastSpecialLabel = '';
+      return;
+    }
+    specialBadge.textContent = res.label;
+    specialBadge.classList.toggle('special-sub', !res.isPrimary);
+    if (lastSpecialLabel !== res.label) {
+      specialBadge.classList.remove('hidden');
+      // 再アニメーション用
+      specialBadge.style.animation = 'none';
+      void specialBadge.offsetWidth;
+      specialBadge.style.animation = '';
+      if (lastSpecialLabel !== '') sfx.success();
+      lastSpecialLabel = res.label;
+    } else {
+      specialBadge.classList.remove('hidden');
+    }
   }
 
   function updateAreaHUD() {
@@ -1320,6 +1406,16 @@
       const area = Math.abs(s) / (2 * UNIT * UNIT);
       formula = '座標から面積を計算';
       val = `面積 ≈ ${fmtNum(area)} cm²`;
+    } else if (t === 'rhombus') {
+      lblDimW.textContent = '横の対角線 BD'; lblDimH.textContent = '縦の対角線 AC';
+      dimRowExtra.classList.add('hidden');
+      sliderDimW.min = 2; sliderDimW.max = 16; sliderDimW.step = 0.5;
+      sliderDimH.min = 2; sliderDimH.max = 12; sliderDimH.step = 0.5;
+    } else if (t === 'rhombus') {
+      const d1 = Math.hypot(vertices[2].x - vertices[0].x, vertices[2].y - vertices[0].y) / UNIT;
+      const d2 = Math.hypot(vertices[3].x - vertices[1].x, vertices[3].y - vertices[1].y) / UNIT;
+      formula = `対角線 ${fmtNum(d2)} × ${fmtNum(d1)} ÷ 2`;
+      val = `面積 ≈ ${fmtNum(d1 * d2 / 2)} cm²`;
     } else if (t === 'parallelogram') {
       const base = Math.hypot(vertices[2].x - vertices[3].x, vertices[2].y - vertices[3].y) / UNIT;
       const height = Math.abs(vertices[2].y - vertices[1].y) / UNIT;
@@ -1514,6 +1610,25 @@
       return;
     }
 
+    if (t === 'rhombus') {
+      // ひし形：A/Cは縦のみ、B/Dは横のみ（対称）
+      if (idx === 0 || idx === 2) {
+        const newH = clamp((Math.abs(py - CY) * 2) / UNIT, 2, 12);
+        state.dims.h = Math.round(newH * 10) / 10;
+      } else {
+        const newW = clamp((Math.abs(px - CX) * 2) / UNIT, 2, 16);
+        state.dims.w = Math.round(newW * 10) / 10;
+      }
+      const hw = (state.dims.w * UNIT) / 2, hh = (state.dims.h * UNIT) / 2;
+      vertices[0].x = CX;      vertices[0].y = CY - hh;
+      vertices[1].x = CX + hw; vertices[1].y = CY;
+      vertices[2].x = CX;      vertices[2].y = CY + hh;
+      vertices[3].x = CX - hw; vertices[3].y = CY;
+      syncDimensionUI();
+      renderAll();
+      return;
+    }
+
     if (t === 'parallelogram') {
       // 平行四辺形：平行を維持して伸び縮み・傾き変更
       const newH = clamp((Math.abs(py - CY) * 2) / UNIT, 2, 11);
@@ -1665,460 +1780,7 @@
   window.addEventListener('pointerup', () => { customDragging = null; });
   window.addEventListener('pointercancel', () => { customDragging = null; });
 
-  // 5. AIカメラ
-  function refreshApiKeyStatusUI() {
-    const key = getSharedApiKey();
-    if (key) {
-      aiKeyStatus.textContent = '✅ APIキー設定済（撮影・PCはCtrl+Vで即解析）';
-      aiKeyStatus.classList.add('ready');
-    } else {
-      aiKeyStatus.textContent = 'APIキー未設定（クリックして設定・説明を見る）';
-      aiKeyStatus.classList.remove('ready');
-    }
-  }
-  function syncAiSpeedUI() {
-    document.querySelectorAll('.ai-speed-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.speed === state.aiSpeedMode));
-  }
-  refreshApiKeyStatusUI(); syncAiSpeedUI();
-
-  document.querySelectorAll('.ai-speed-btn').forEach(btn => btn.addEventListener('click', () => {
-    state.aiSpeedMode = btn.dataset.speed === 'accurate' ? 'accurate' : 'fast';
-    SafeStorage.set('plane2d_ai_speed_mode', state.aiSpeedMode);
-    syncAiSpeedUI(); sfx.tap();
-  }));
-  btnReanalyzeAccurate.addEventListener('click', () => { if (lastAiImageFile) { sfx.tap(); processAiImageFile(lastAiImageFile, 'accurate'); } });
-  if (btnShowAiDebug) btnShowAiDebug.addEventListener('click', () => { alert(lastAiDebugText || 'まだAI解析を実行していません。'); });
-  function openAiModal() { inputGeminiKey.value = getSharedApiKey(); syncAiSpeedUI(); aiModal.classList.remove('hidden'); }
-  document.getElementById('btn-open-ai-header').addEventListener('click', () => { sfx.tap(); openAiModal(); });
-  document.getElementById('btn-open-ai-panel').addEventListener('click', () => { sfx.tap(); openAiModal(); });
-  document.getElementById('btn-close-ai-modal').addEventListener('click', () => { aiModal.classList.add('hidden'); if (aiPasteZoneWrap) aiPasteZoneWrap.classList.add('hidden'); sfx.tap(); });
-  document.getElementById('btn-ai-save-only').addEventListener('click', () => { setSharedApiKey(inputGeminiKey.value); refreshApiKeyStatusUI(); aiModal.classList.add('hidden'); sfx.success(); });
-  document.getElementById('btn-ai-clear-key').addEventListener('click', () => { inputGeminiKey.value = ''; setSharedApiKey(''); SafeStorage.remove('plane2d_ai_model_fast'); SafeStorage.remove('plane2d_ai_model_accurate'); refreshApiKeyStatusUI(); sfx.tap(); });
-  document.getElementById('btn-ai-launch-camera').addEventListener('click', () => { setSharedApiKey(inputGeminiKey.value); refreshApiKeyStatusUI(); aiModal.classList.add('hidden'); sfx.tap(); inputAiCamera.click(); });
-  const aiPasteZoneWrap = document.getElementById('ai-paste-zone-wrap');
-  const aiPasteZone = document.getElementById('ai-paste-zone');
-
-  function openPasteWaitBox() {
-    if (!aiPasteZoneWrap || !aiPasteZone) return;
-    aiPasteZoneWrap.classList.remove('hidden');
-    aiPasteZone.innerHTML = '';
-    setTimeout(() => { aiPasteZone.focus(); }, 30);
-  }
-
-  document.getElementById('btn-ai-paste-clipboard').addEventListener('click', () => {
-    setSharedApiKey(inputGeminiKey.value);
-    refreshApiKeyStatusUI();
-    sfx.tap();
-    openPasteWaitBox();
-  });
-
-  if (aiPasteZone) {
-    aiPasteZone.addEventListener('paste', e => {
-      const items = e.clipboardData && e.clipboardData.items;
-      if (items) {
-        for (let i = 0; i < items.length; i++) {
-          if (items[i].type && items[i].type.startsWith('image/')) {
-            const f = items[i].getAsFile();
-            if (f) {
-              e.preventDefault();
-              e.stopPropagation();
-              aiPasteZone.innerHTML = '';
-              aiPasteZoneWrap.classList.add('hidden');
-              aiModal.classList.add('hidden');
-              processAiImageFile(f);
-              return;
-            }
-          }
-        }
-      }
-      // 画像以外が貼り付けられた場合は枠をクリアして案内
-      e.preventDefault();
-      aiPasteZone.innerHTML = '';
-      alert('クリップボードの内容が画像ではありません。\n問題図をスクリーンショットコピーしてから Ctrl+V または Win+V で貼り付けてください。');
-    });
-    aiPasteZone.addEventListener('input', () => {
-      // テキスト入力が残らないようにクリア
-      if (aiPasteZone.textContent) aiPasteZone.innerHTML = '';
-    });
-  }
-
-  function resizeImageFileToBase64(file, maxDim = 960, quality = 0.82) {
-    return new Promise((resolve, reject) => {
-      const r = new FileReader();
-      r.onerror = () => reject(new Error('画像読み込みエラー'));
-      r.onload = ev => {
-        const img = new Image();
-        img.onerror = () => reject(new Error('画像デコードエラー'));
-        img.onload = () => {
-          let w = img.width, h = img.height;
-          if (w > maxDim || h > maxDim) {
-            if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
-            else { w = Math.round((w * maxDim) / h); h = maxDim; }
-          }
-          const c = document.createElement('canvas'); c.width = w; c.height = h;
-          c.getContext('2d').drawImage(img, 0, 0, w, h);
-          const dataUrl = c.toDataURL('image/jpeg', quality);
-          resolve({ base64: dataUrl.split(',')[1], mimeType: 'image/jpeg', dataUrl });
-        };
-        img.src = ev.target.result;
-      };
-      r.readAsDataURL(file);
-    });
-  }
-
-  const AI_SYSTEM_PROMPT = [
-    'あなたは中学校数学の平面図形解析エンジンです。',
-    '画像の問題文と平面図形を読み取り、2Dシミュレーターで再現するためのJSONのみを返してください。',
-    '',
-    '【重要：shapeType の選び方（全15種類・必ず最も近いものを選ぶ）】',
-    '- "inscribed_angle": 円の中に中心Oと円周上の点A,B,Pがあり、OA・OB（中心角）やPA・PB（円周角）が結ばれている図。',
-    '- "tri_angles": 三角形の辺が延長されて外角ができている図、または内角の和・外角の図。',
-    '- "lines3_parallel": 横向き等の平行な2直線に1本の直線が交わっている図（平行マークや「ℓ∥m」の記載あり）。',
-    '- "lines3": 平行ではない2直線に1本の直線が交わっている図。',
-    '- "lines2": 2本の直線が1点で交わっている図（対頂角）。',
-    '- "sector": おうぎ形（中心Oと2本の半径・弧のみ）。',
-    '- "circle": 単純な円（円周角の点Pがないもの）。',
-    '- "right_tri": 直角三角形（直角マークあり）。',
-    '- "isosceles": 二等辺三角形。',
-    '- "equilateral": 正三角形。',
-    '- "triangle": 一般の三角形。',
-    '- "square": 正方形。',
-    '- "rect": 長方形。',
-    '- "parallelogram": 平行四辺形。',
-    '- "quad": 一般の四角形。',
-    '',
-    '【出力JSONスキーマ】',
-    '{',
-    '  "shapeType": "inscribed_angle" | "tri_angles" | "lines3_parallel" | "lines3" | "lines2" | "triangle" | "right_tri" | "isosceles" | "equilateral" | "quad" | "rect" | "square" | "parallelogram" | "circle" | "sector",',
-    '  "dimensions": { "width": 8, "height": 6, "radius": 5, "angle": 120 },',
-    '  "inscribed": { "aDeg": 135, "bDeg": 45, "pDeg": -90, "centerText": "80°", "inscText": "x" },',
-    '  "lines": { "transDeg": 72, "topDeg": 0, "botDeg": 0 },',
-    '  "innerLines": [ { "from": "点", "to": "点", "color": "#ef4444", "dashed": false } ],',
-    '  "measurements": [ { "from": "点1", "to": "点2", "text": "例: 8 cm" } ],',
-    '  "angles": [ { "p1": "点1", "vertex": "角の頂点", "p2": "点2", "text": "例: 90° または 60°" } ],',
-    '  "summary": "日本語の短い説明"',
-    '}',
-    '',
-    '【inscribed（円周角・中心角の座標ルール・非常に重要）】',
-    '- shapeType が "inscribed_angle" のときは、必ず "inscribed" に点A, B, Pの円周上の角度（度数法）を入れること。',
-    '- 角度の基準（時計回り・右が0°）: 右=0°, 右下=45°, 真下=90°, 左下=135°, 左=180°, 左上=-135°, 真上=-90°, 右上=-45°。',
-    '- 例: 真上にP、左下にA、右下にBがある場合 → { "aDeg": 135, "bDeg": 45, "pDeg": -90 }。',
-    '- 問題文や図に中心角・円周角が書かれていなくても、見た目の位置から正確に aDeg, bDeg, pDeg を推定すること。',
-    '- 【ネタバレ厳禁】図に "x", "y", "a", "?" など求める角（未知数）が書かれている場合、絶対に計算して答え（例: 40°）を出さず、"centerText" や "inscText" にそのまま "x" 等を入れること。',
-    '- 中心角に 80° と書かれていて円周角が x の場合: "centerText": "80°", "inscText": "x" とし、aDeg と bDeg の差も約80°（例: aDeg:130, bDeg:50）に合わせる。',
-    '- 逆に円周角に 40° と書かれていて中心角が x の場合: "centerText": "x", "inscText": "40°" とし、aDeg と bDeg の差は約80°に合わせる。',
-    '',
-    '【標準記号ルール（必ずこの記号で指定）】',
-    '- triangle / right_tri / tri_angles: 頂点 A, B, C（直角三角形は ∠B=90° に合わせる）',
-    '- rect / parallelogram / square / quad: 左上 A, 左下 B, 右下 C, 右上 D',
-    '- circle / inscribed_angle: 中心 O, 円周上の点 A, B（円周角は P）',
-    '- sector: 中心 O, 弧の両端 A, B（中心角は dimensions.angle に数値のみ）',
-    '- 辺XYの中点は "MID_XY"',
-    '',
-    '【長さ・角度の厳守ルール（省略禁止）】',
-    '- 図や問題文に書かれた辺の長さ・半径・直径・高さ・中心角・角度・直角記号（⊥）は漏れなく dimensions / measurements / angles に入れる。'
-  ].join('\n');
-
-  function waitMs(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-  }
-
-  async function fetchAvailableModelsBrowser(apiKey, isFast) {
-    const fallback = isFast
-      ? ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash']
-      : ['gemini-pro-latest', 'gemini-flash-latest', 'gemini-2.5-pro'];
-    try {
-      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(apiKey));
-      if (!res.ok) return fallback;
-      const json = await res.json();
-      const ex = /(embedding|imagen|veo|tts|audio|robotics|computer-use|aqa|gemma|learnlm|live)/i;
-      const cands = ((json && json.models) || [])
-        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && m.name && m.name.startsWith('models/gemini') && !ex.test(m.name))
-        .map(m => m.name.replace(/^models\//, ''));
-      if (!cands.length) return fallback;
-      cands.sort((a, b) => {
-        const sc = n => (/flash/i.test(n) ? (isFast ? 120 : 80) : 0) +
-                        (isFast && /lite/i.test(n) ? 20 : 0) +
-                        (!isFast && /pro/i.test(n) ? 130 : 0) +
-                        (!/(preview|exp|thinking)/i.test(n) ? 30 : 0) +
-                        (/latest/i.test(n) ? 15 : 0) +
-                        (parseFloat(((n.match(/gemini-(\d+(?:\.\d+)?)/i) || [0, 0])[1]) || 0) * 15);
-        return sc(b) - sc(a);
-      });
-      return cands.slice(0, 6);
-    } catch (e) {
-      return fallback;
-    }
-  }
-
-  async function postGeminiBrowser(apiKey, model, base64, mimeType, disableThinking) {
-    const genConfig = { temperature: 0.1, responseMimeType: 'application/json' };
-    if (disableThinking) genConfig.thinkingConfig = { thinkingBudget: 0 };
-    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(apiKey), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: AI_SYSTEM_PROMPT }, { inline_data: { mime_type: mimeType, data: base64 } }] }], generationConfig: genConfig })
-    });
-    return { ok: res.ok, status: res.status, text: await res.text() };
-  }
-
-  async function callGeminiDirectBrowser(apiKey, base64, mimeType, speedMode) {
-    const isFast = speedMode !== 'accurate';
-    const cacheKey = isFast ? 'plane2d_ai_model_fast' : 'plane2d_ai_model_accurate';
-    const cachedModel = SafeStorage.get(cacheKey, '').trim();
-    const directModels = isFast
-      ? ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash']
-      : ['gemini-pro-latest', 'gemini-flash-latest', 'gemini-2.5-pro'];
-
-    const queue = [];
-    if (cachedModel) queue.push(cachedModel);
-    directModels.forEach(m => { if (!queue.includes(m)) queue.push(m); });
-
-    const errors = [];
-    const tryModels = async (list) => {
-      for (const model of list) {
-        let res = await postGeminiBrowser(apiKey, model, base64, mimeType, isFast);
-        // 思考設定非対応の400エラーなら thinkingConfig なしで再試行
-        if (isFast && res.status === 400 && /thinking/i.test(res.text)) {
-          res = await postGeminiBrowser(apiKey, model, base64, mimeType, false);
-        }
-        // 一時過負荷(503)の場合は1.2秒待って1回だけリトライ
-        if (res.status === 503) {
-          await waitMs(1200);
-          res = await postGeminiBrowser(apiKey, model, base64, mimeType, isFast);
-          if (isFast && res.status === 400 && /thinking/i.test(res.text)) {
-            res = await postGeminiBrowser(apiKey, model, base64, mimeType, false);
-          }
-        }
-        if (res.ok) {
-          const d = JSON.parse(res.text);
-          const t = d && d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts && d.candidates[0].content.parts[0] && d.candidates[0].content.parts[0].text;
-          if (t) {
-            SafeStorage.set(cacheKey, model);
-            lastAiDebugText = '【使用モデル】' + model + ' (' + (isFast ? '高速' : '高精度') + ')\n\n' + t;
-            return t;
-          }
-        } else {
-          if (model === cachedModel || res.status === 404) SafeStorage.remove(cacheKey);
-          errors.push('[' + model + '] HTTP ' + res.status);
-        }
-      }
-      return null;
-    };
-
-    let result = await tryModels(queue);
-    if (result) return result;
-
-    // 固定候補がすべて失敗（404/503等）した場合、APIから利用可能モデル一覧を動的取得して自動フォールバック
-    const dynamicModels = (await fetchAvailableModelsBrowser(apiKey, isFast)).filter(m => !queue.includes(m));
-    if (dynamicModels.length) {
-      result = await tryModels(dynamicModels);
-      if (result) return result;
-    }
-
-    throw new Error(errors.join('\n') || 'Gemini APIリクエストに失敗しました');
-  }
-
-  function callGeminiViaGasServer() {
-    return Promise.reject(new Error('NO_API_KEY'));
-  }
-
-  function applyAiResult(parsed, elapsedSec, speedMode) {
-    if (state.isDrawLocked) setDrawLockMode(false, false);
-    const valid = [
-      'triangle', 'right_tri', 'isosceles', 'equilateral', 'tri_angles',
-      'quad', 'rect', 'square', 'parallelogram',
-      'circle', 'sector', 'inscribed_angle',
-      'lines2', 'lines3', 'lines3_parallel'
-    ];
-    let shape = valid.includes(parsed.shapeType) ? parsed.shapeType : 'triangle';
-
-    // フォールバック判定（強化版）：AIが "circle" を返しても円周角の痕跡があれば自動補正
-    if (shape === 'circle') {
-      const hasInscribedObj = parsed.inscribed && typeof parsed.inscribed === 'object';
-      const summaryHit = /円周角|中心角|弧|∠APB|∠AOB|∠P/.test(String(parsed.summary || ''));
-      const linesHit = Array.isArray(parsed.innerLines) && (
-        parsed.innerLines.length >= 3 ||
-        parsed.innerLines.some(ln => /P/i.test(String(ln.from || '') + String(ln.to || '')))
-      );
-      const anglesHit = Array.isArray(parsed.angles) && parsed.angles.some(a =>
-        /^[PO]$/i.test(String(a.vertex || '').trim())
-      );
-      if (hasInscribedObj || summaryHit || linesHit || anglesHit) {
-        shape = 'inscribed_angle';
-      }
-    }
-
-    document.querySelectorAll('.shape-btn').forEach(b => b.classList.toggle('active', b.dataset.shape === shape));
-
-    const def = DEFAULT_DIMS[shape];
-    const d = parsed.dimensions || {};
-    state.dims = { w: def.w, h: def.h, extra: def.extra };
-
-    if (shape === 'inscribed_angle') {
-      const ins = parsed.inscribed || {};
-      const rVal = Number(d.radius);
-      const aVal = Number(ins.aDeg);
-      const bVal = Number(ins.bDeg);
-      const pVal = Number(ins.pDeg);
-
-      // angles配列からも中心角(O)・円周角(P)の表記を補完取得
-      const findAngText = (vKey) => {
-        if (!Array.isArray(parsed.angles)) return '';
-        const found = parsed.angles.find(a => String(a.vertex || '').trim().toUpperCase() === vKey);
-        return found ? String(found.text || found.label || found.value || '').trim() : '';
-      };
-      const cTextRaw = String(ins.centerText || findAngText('O') || '').trim();
-      const iTextRaw = String(ins.inscText || findAngText('P') || '').trim();
-
-      const parseDegNum = (str) => {
-        const m = String(str || '').match(/(\d+(?:\.\d+)?)/);
-        return m ? parseFloat(m[1]) : null;
-      };
-      const isUnknownLabel = (str) => /[a-zA-Z?？]/.test(String(str || '')) && parseDegNum(str) === null;
-
-      let aDeg = isFinite(aVal) ? normDeg180(Math.round(aVal)) : 135;
-      let bDeg = isFinite(bVal) ? normDeg180(Math.round(bVal)) : 45;
-      const pDeg = isFinite(pVal) ? normDeg180(Math.round(pVal)) : -90;
-
-      // 既知の数値（例: 中心角80° または 円周角40°）があれば弧の開きを正確に合わせる
-      const cNum = parseDegNum(cTextRaw);
-      const iNum = parseDegNum(iTextRaw);
-      const targetSpan = (cNum !== null && cNum >= 10 && cNum <= 350)
-        ? cNum
-        : ((iNum !== null && iNum >= 5 && iNum <= 175) ? iNum * 2 : null);
-      if (targetSpan !== null) {
-        const curArc = getOppositeArcForP(aDeg, bDeg, pDeg);
-        const midDeg = normDeg180(curArc.startDeg + curArc.sweepDeg / 2);
-        if (curArc.flipped) {
-          aDeg = normDeg180(Math.round(midDeg - targetSpan / 2));
-          bDeg = normDeg180(Math.round(midDeg + targetSpan / 2));
-        } else {
-          bDeg = normDeg180(Math.round(midDeg - targetSpan / 2));
-          aDeg = normDeg180(Math.round(midDeg + targetSpan / 2));
-        }
-      }
-
-      // 未知数（x, y, ? 等）または片側だけ数値がある場合は、もう片側を答え隠しにする
-      let centerMask = null, inscMask = null;
-      let centerRevealed = true, inscRevealed = true;
-      if (isUnknownLabel(iTextRaw)) {
-        inscMask = iTextRaw;
-        inscRevealed = false;
-      } else if (cNum !== null && iNum === null) {
-        inscMask = '？';
-        inscRevealed = false;
-      }
-      if (isUnknownLabel(cTextRaw)) {
-        centerMask = cTextRaw;
-        centerRevealed = false;
-      } else if (iNum !== null && cNum === null) {
-        centerMask = '？';
-        centerRevealed = false;
-      }
-
-      inscribedState = {
-        r: (isFinite(rVal) && rVal > 0) ? clamp(rVal, 2.5, 6.8) : 5.5,
-        aDeg,
-        bDeg,
-        pDeg,
-        centerMask,
-        inscMask,
-        centerRevealed,
-        inscRevealed
-      };
-      if (Math.abs(normDeg180(inscribedState.aDeg - inscribedState.bDeg)) < 10) {
-        inscribedState.aDeg = 135;
-        inscribedState.bDeg = 45;
-      }
-    } else if (shape === 'lines2' || shape === 'lines3' || shape === 'lines3_parallel') {
-      resetLineState(shape);
-      const ln = parsed.lines || {};
-      if (shape === 'lines2') {
-        if (isFinite(Number(ln.transDeg))) lineStates.lines2.m.deg = clamp(Math.round(Number(ln.transDeg)), 10, 170);
-        if (isFinite(Number(ln.topDeg))) lineStates.lines2.l.deg = clamp(Math.round(Number(ln.topDeg)), -80, 80);
-      } else if (shape === 'lines3') {
-        if (isFinite(Number(ln.transDeg))) lineStates.lines3.tr.deg = clamp(Math.round(Number(ln.transDeg)), 25, 155);
-        if (isFinite(Number(ln.topDeg))) lineStates.lines3.top.deg = clamp(Math.round(Number(ln.topDeg)), -35, 35);
-        if (isFinite(Number(ln.botDeg))) lineStates.lines3.bot.deg = clamp(Math.round(Number(ln.botDeg)), -35, 35);
-      } else {
-        if (isFinite(Number(ln.transDeg))) lineStates.lines3_parallel.tr.deg = clamp(Math.round(Number(ln.transDeg)), 25, 155);
-      }
-    } else if (shape === 'circle' || shape === 'sector') {
-      if (Number(d.radius) > 0) state.dims.w = Math.min(7, Math.max(2, Number(d.radius)));
-      if (shape === 'sector' && Number(d.angle) > 0) state.dims.extra = Math.min(330, Math.max(30, Number(d.angle)));
-    } else {
-      if (Number(d.width) > 0) state.dims.w = Math.min(16, Math.max(2, Number(d.width)));
-      if (Number(d.height) > 0) state.dims.h = Math.min(12, Math.max(2, Number(d.height)));
-    }
-
-    const skipGenericInner = (shape === 'inscribed_angle' || shape === 'lines2' || shape === 'lines3' || shape === 'lines3_parallel');
-    innerItems = (!skipGenericInner && Array.isArray(parsed.innerLines))
-      ? parsed.innerLines.map(ln => ({ kind: 'line', pts: [ln.from, ln.to], color: ln.color || '#ef4444', dashed: Boolean(ln.dashed) }))
-      : [];
-    aiMeasurements = Array.isArray(parsed.measurements) ? parsed.measurements : [];
-    aiAngles = Array.isArray(parsed.angles) ? parsed.angles : [];
-    state.showAnnotations = true;
-    document.getElementById('chk-annotations').checked = true;
-
-    buildShapeGeometry(shape, true);
-    const modeTag = speedMode === 'accurate' ? '🎯高精度' : '⚡高速';
-    if (btnShowAiDebug) btnShowAiDebug.classList.remove('hidden');
-    const meta = `(${elapsedSec}秒・${modeTag}・${shape}・長さ${aiMeasurements.length}/角度${aiAngles.length})`;
-    guideBanner.textContent = parsed.summary ? `✨AI読取完了${meta}: ${parsed.summary}` : `✨AIによる2D化が完了しました${meta}！`;
-    sfx.success();
-  }
-
-  async function processAiImageFile(file, overrideSpeedMode) {
-    if (!file) return;
-    if (state.isDrawLocked) setDrawLockMode(false, false);
-    lastAiImageFile = file;
-    btnReanalyzeAccurate.classList.remove('hidden');
-    const speedMode = overrideSpeedMode || state.aiSpeedMode;
-    const isFast = speedMode !== 'accurate';
-    aiLoadingSub.textContent = isFast ? '⚡高速モードで素早く読み取っています' : '🎯高精度モードでじっくり読み取っています';
-    aiLoadingOverlay.classList.remove('hidden');
-    const t0 = performance.now();
-    try {
-      const { base64, mimeType, dataUrl } = await resizeImageFileToBase64(file, isFast ? 960 : 1280, isFast ? 0.82 : 0.88);
-      arBgImage.src = dataUrl; arControls.classList.remove('hidden');
-      state.arVisible = false; arBgLayer.classList.add('hidden');
-      document.getElementById('btn-toggle-ar').textContent = '元写真を背景表示';
-
-      const browserKey = getSharedApiKey();
-      if (!browserKey) throw new Error('NO_API_KEY');
-      const rawText = await callGeminiDirectBrowser(browserKey, base64, mimeType, speedMode);
-      let cleaned = rawText.replace(/```(?:json)?/gi, '').trim();
-      const sIdx = cleaned.indexOf('{'), eIdx = cleaned.lastIndexOf('}');
-      if (sIdx !== -1 && eIdx > sIdx) cleaned = cleaned.slice(sIdx, eIdx + 1);
-      applyAiResult(JSON.parse(cleaned), ((performance.now() - t0) / 1000).toFixed(1), speedMode);
-    } catch (err) {
-      sfx.error();
-      const msg = String(err && err.message ? err.message : err);
-      if (msg.includes('NO_API_KEY') || msg.includes('NO_GAS_API_KEY') || msg.includes('NO_GAS_ENV')) {
-        alert('Gemini APIキーが未設定です。「✨ AIカメラ」画面にAPIキーを入力してください。');
-        openAiModal();
-      } else {
-        alert('AI読み取り中にエラーが発生しました:\n' + msg);
-      }
-    } finally {
-      aiLoadingOverlay.classList.add('hidden');
-    }
-  }
-
-  inputAiCamera.addEventListener('change', e => { const f = e.target.files && e.target.files[0]; inputAiCamera.value = ''; if (f) processAiImageFile(f); });
-  window.addEventListener('paste', e => {
-    const tag = document.activeElement && document.activeElement.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    const items = e.clipboardData && e.clipboardData.items; if (!items) return;
-    for (let i = 0; i < items.length; i++) {
-      if (items[i].type && items[i].type.startsWith('image/')) {
-        const f = items[i].getAsFile();
-        if (f) { e.preventDefault(); aiModal.classList.add('hidden'); processAiImageFile(f); return; }
-      }
-    }
-  });
-
-  // 6. UIイベント
+  // 5. UIイベント
   document.querySelectorAll('.shape-btn').forEach(b => b.addEventListener('click', () => {
     if (state.isDrawLocked) setDrawLockMode(false, false);
     document.querySelectorAll('.shape-btn').forEach(x => x.classList.remove('active'));
@@ -2208,7 +1870,6 @@
     b.classList.add('active'); state.markMode = b.dataset.mark; sfx.tap();
   }));
   document.getElementById('btn-clear-marks').addEventListener('click', () => { edges.forEach(e => { e.colorIdx = 0; e.mark = 'none'; }); sfx.tap(); renderAll(); });
-  document.getElementById('btn-clear-annotations').addEventListener('click', () => { aiMeasurements = []; aiAngles = []; sfx.tap(); renderAll(); });
 
   document.getElementById('btn-reset-view').addEventListener('click', () => {
     if (state.isDrawLocked) setDrawLockMode(false, false);
@@ -2217,27 +1878,6 @@
   });
   btnSound.textContent = sfx.enabled ? '🔊' : '🔇';
   btnSound.addEventListener('click', () => { sfx.enabled = !sfx.enabled; SafeStorage.set('plane2d_sound', sfx.enabled ? '1' : '0'); btnSound.textContent = sfx.enabled ? '🔊' : '🔇'; if (sfx.enabled) sfx.tap(); });
-
-  // ARトレース
-  let arT = { scale: 1, x: 0, y: 0 };
-  const updAr = () => { arBgImage.style.transform = `translate(${arT.x}px, ${arT.y}px) scale(${arT.scale})`; };
-  inputCamera.addEventListener('change', e => {
-    const f = e.target.files && e.target.files[0]; if (!f) return;
-    if (state.isDrawLocked) setDrawLockMode(false, false);
-    const r = new FileReader();
-    r.onload = ev => { arBgImage.src = ev.target.result; arBgLayer.classList.remove('hidden'); arControls.classList.remove('hidden'); state.arVisible = true; document.getElementById('btn-toggle-ar').textContent = '写真を隠す'; sfx.success(); };
-    r.readAsDataURL(f);
-  });
-  document.getElementById('btn-toggle-ar').addEventListener('click', () => { state.arVisible = !state.arVisible; arBgLayer.classList.toggle('hidden', !state.arVisible); document.getElementById('btn-toggle-ar').textContent = state.arVisible ? '写真を隠す' : '写真を再表示'; sfx.tap(); });
-  document.getElementById('btn-remove-ar').addEventListener('click', () => { arBgImage.src = ''; arBgLayer.classList.add('hidden'); arControls.classList.add('hidden'); inputCamera.value = ''; sfx.tap(); });
-  document.getElementById('slider-ar-opacity').addEventListener('input', e => { arBgImage.style.opacity = Number(e.target.value) / 100; document.getElementById('val-ar-opacity').textContent = `${e.target.value}%`; });
-  document.getElementById('slider-ar-scale').addEventListener('input', e => { arT.scale = Number(e.target.value) / 100; document.getElementById('val-ar-scale').textContent = `${e.target.value}%`; updAr(); });
-  document.getElementById('slider-ar-x').addEventListener('input', e => { arT.x = Number(e.target.value); updAr(); });
-  document.getElementById('slider-ar-y').addEventListener('input', e => { arT.y = Number(e.target.value); updAr(); });
-  document.getElementById('btn-ar-center').addEventListener('click', () => {
-    arT = { scale: 1, x: 0, y: 0 }; document.getElementById('slider-ar-scale').value = 100; document.getElementById('val-ar-scale').textContent = '100%';
-    document.getElementById('slider-ar-x').value = 0; document.getElementById('slider-ar-y').value = 0; updAr(); sfx.tap();
-  });
 
   window.addEventListener('resize', () => { if (state.isDrawLocked) resizeDrawCanvas(); });
 
