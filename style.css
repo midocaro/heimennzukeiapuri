@@ -340,3 +340,32 @@
   #svg-stage.mode-inner #layer-vertices,
   #svg-stage.mode-inner #layer-labels,
   #svg-stage.mode-inner #layer-annotations { pointer-events: none; }
+
+  .ai-paste-zone-wrap {
+    background: #0f172a; border: 1px solid #38bdf8; border-radius: 10px;
+    padding: 8px 10px; animation: popScale 0.16s ease-out;
+  }
+  .ai-paste-zone {
+    min-height: 62px; border: 2px dashed #38bdf8; border-radius: 8px;
+    background: rgba(14, 165, 233, 0.12); color: #f8fafc;
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    padding: 10px; font-size: 0.78rem; font-weight: 700; cursor: text;
+    outline: none; user-select: text; -webkit-user-select: text;
+  }
+  .ai-paste-zone:focus {
+    border-style: solid; border-color: #7dd3fc;
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.35);
+    background: rgba(14, 165, 233, 0.22);
+  }
+  .ai-paste-zone:empty::before {
+    content: attr(data-placeholder);
+    color: #bae6fd; pointer-events: none;
+  }
+  .ai-paste-hint {
+    margin-top: 6px; font-size: 0.7rem; color: #94a3b8; line-height: 1.35; text-align: center;
+  }
+  .ai-paste-hint code {
+    background: #334155; padding: 1px 5px; border-radius: 4px; color: #fde047; font-size: 0.7rem;
+  }
+  .clickable-pill { cursor: pointer; }
+  .clickable-pill:hover rect { filter: brightness(0.95); stroke-width: 2.8; }

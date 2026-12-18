@@ -143,7 +143,7 @@
   };
 
   const TOOL_STATUS_MAP = {
-    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v2.2 SVG・手書き対応）'],
+    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v2.3 SVG・手書き対応）'],
     inner: ['補助線・塗りモード', '頂点・中点・中心・円周の丸（●）をタップして線を引く／塗る'],
     mark:  ['辺の色分け・記号モード', '辺をタップして色分け・等長（＝）・平行（∥）記号を切替'],
     area:  ['面積・分割モード', '公式・計算結果と高さガイドを表示中（スライダー変更に連動）']
@@ -185,7 +185,7 @@
   let customDragging = null;
   // 2本線・3本線用の角ハイライト（true=濃い、false=薄い）
   let angleWedgeStates = {};
-  let inscribedState = { r: 5.5, aDeg: 150, bDeg: 30, pDeg: -90 }; // SVG角度（度）: 下側=正, 上側=負
+  let inscribedState = { r: 5.5, aDeg: 150, bDeg: 30, pDeg: -90, centerMask: null, inscMask: null, centerRevealed: true, inscRevealed: true }; // SVG角度（度）: 下側=正, 上側=負
   let extAngleActive = false; // 三角形の外角タップ状態
   const WEDGE_COLORS = ['#ef4444', '#2563eb', '#16a34a', '#f59e0b'];
   const DEFAULT_LINE_STATES = {
@@ -464,7 +464,7 @@
       angleWedgeStates = {};
       resetLineState(type);
       if (type === 'inscribed_angle') {
-        inscribedState = { r: 5.5, aDeg: 150, bDeg: 30, pDeg: -90 };
+        inscribedState = { r: 5.5, aDeg: 150, bDeg: 30, pDeg: -90, centerMask: null, inscMask: null, centerRevealed: true, inscRevealed: true };
       }
       if (type === 'tri_angles') {
         extAngleActive = false;
@@ -654,12 +654,15 @@
     return null;
   }
 
-  function drawPillLabel(parent, x, y, text, bg = '#ffffff', border = '#0284c7', color = '#0f172a') {
+  function drawPillLabel(parent, x, y, text, bg = '#ffffff', border = '#0284c7', color = '#0f172a', onClick = null) {
     const str = String(text);
     const w = Math.max(46, str.length * 10 + 18);
-    const g = el('g');
+    const g = el('g', onClick ? { class: 'clickable-pill' } : {});
     g.appendChild(el('rect', { x: x - w / 2, y: y - 13, width: w, height: 26, rx: 13, fill: bg, stroke: border, 'stroke-width': 2 }));
-    g.appendChild(el('text', { x, y: y + 1, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: color, 'font-size': 13, 'font-weight': '700' }, str));
+    g.appendChild(el('text', { x, y: y + 1, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: color, 'font-size': 13, 'font-weight': '700', 'pointer-events': 'none' }, str));
+    if (onClick) {
+      g.addEventListener('click', ev => { ev.stopPropagation(); onClick(); });
+    }
     parent.appendChild(g);
   }
 
@@ -963,17 +966,40 @@
       drawAngleMark(layerAnnotations, A, P, B, '90°');
     }
 
+    const centerDisp = inscribedState.centerRevealed ? (centerDeg + '°') : (inscribedState.centerMask || '？');
+    const inscDisp = inscribedState.inscRevealed ? (inscDeg + '°') : (inscribedState.inscMask || '？');
+
     if (state.showAnnotations) {
-      drawPillLabel(layerAnnotations, O.x + 64 * Math.cos(wCenter.midRad), O.y + 64 * Math.sin(wCenter.midRad), centerDeg + '°', '#fef3c7', '#d97706', '#92400e');
-      if (Math.abs(centerDeg - 180) > 1) {
+      drawPillLabel(
+        layerAnnotations,
+        O.x + 64 * Math.cos(wCenter.midRad),
+        O.y + 64 * Math.sin(wCenter.midRad),
+        centerDisp,
+        inscribedState.centerRevealed ? '#fef3c7' : '#fff7ed',
+        '#d97706',
+        '#92400e',
+        () => {
+          inscribedState.centerRevealed = !inscribedState.centerRevealed;
+          if (!inscribedState.centerRevealed && !inscribedState.centerMask) inscribedState.centerMask = '？';
+          sfx.select();
+          renderAll();
+        }
+      );
+      if (Math.abs(centerDeg - 180) > 1 || !inscribedState.inscRevealed) {
         drawPillLabel(
           layerAnnotations,
           P.x + 60 * Math.cos(wInsc.midRad),
           P.y + 60 * Math.sin(wInsc.midRad),
-          inscDeg + '°',
-          '#e0f2fe',
+          inscDisp,
+          inscribedState.inscRevealed ? '#e0f2fe' : '#f0f9ff',
           '#0284c7',
-          '#075985'
+          '#075985',
+          () => {
+            inscribedState.inscRevealed = !inscribedState.inscRevealed;
+            if (!inscribedState.inscRevealed && !inscribedState.inscMask) inscribedState.inscMask = '？';
+            sfx.select();
+            renderAll();
+          }
         );
       }
     }
@@ -1024,10 +1050,17 @@
     else if (centerDeg < 180) kindTag = '（鈍角）';
     else kindTag = '（180°超）';
 
-    // 下部HUD表示（常に 円周角 = 中心角 ÷ 2）
+    // 下部HUD表示（未知数マスク中は答えを隠す・角バッジタップで切替）
     areaHud.classList.remove('hidden');
-    areaHudFormula.textContent = `中心角 ∠AOB = ${centerDeg}° ${kindTag}`;
-    areaHudValue.textContent = `円周角 ∠APB = ${inscDeg}°（ちょうど半分）`;
+    if (inscribedState.centerRevealed && inscribedState.inscRevealed) {
+      areaHudFormula.textContent = `中心角 ∠AOB = ${centerDeg}° ${kindTag}`;
+      areaHudValue.textContent = `円周角 ∠APB = ${inscDeg}°（角をタップで？隠し）`;
+    } else {
+      const cText = inscribedState.centerRevealed ? `${centerDeg}°` : (inscribedState.centerMask || '？');
+      const iText = inscribedState.inscRevealed ? `${inscDeg}°` : (inscribedState.inscMask || '？');
+      areaHudFormula.textContent = `中心角 ∠AOB = ${cText} ／ 円周角 ∠APB = ${iText}`;
+      areaHudValue.textContent = '角のラベル（x / ？）をタップで答え表示';
+    }
   }
 
   function renderTriAnglesExtras() {
@@ -1658,23 +1691,56 @@
   function openAiModal() { inputGeminiKey.value = getSharedApiKey(); syncAiSpeedUI(); aiModal.classList.remove('hidden'); }
   document.getElementById('btn-open-ai-header').addEventListener('click', () => { sfx.tap(); openAiModal(); });
   document.getElementById('btn-open-ai-panel').addEventListener('click', () => { sfx.tap(); openAiModal(); });
-  document.getElementById('btn-close-ai-modal').addEventListener('click', () => { aiModal.classList.add('hidden'); sfx.tap(); });
+  document.getElementById('btn-close-ai-modal').addEventListener('click', () => { aiModal.classList.add('hidden'); if (aiPasteZoneWrap) aiPasteZoneWrap.classList.add('hidden'); sfx.tap(); });
   document.getElementById('btn-ai-save-only').addEventListener('click', () => { setSharedApiKey(inputGeminiKey.value); refreshApiKeyStatusUI(); aiModal.classList.add('hidden'); sfx.success(); });
   document.getElementById('btn-ai-clear-key').addEventListener('click', () => { inputGeminiKey.value = ''; setSharedApiKey(''); SafeStorage.remove('plane2d_ai_model_fast'); SafeStorage.remove('plane2d_ai_model_accurate'); refreshApiKeyStatusUI(); sfx.tap(); });
   document.getElementById('btn-ai-launch-camera').addEventListener('click', () => { setSharedApiKey(inputGeminiKey.value); refreshApiKeyStatusUI(); aiModal.classList.add('hidden'); sfx.tap(); inputAiCamera.click(); });
-  document.getElementById('btn-ai-paste-clipboard').addEventListener('click', async () => {
-    setSharedApiKey(inputGeminiKey.value); refreshApiKeyStatusUI();
-    try {
-      if (navigator.clipboard && navigator.clipboard.read) {
-        const items = await navigator.clipboard.read();
-        for (const item of items) {
-          const imgType = item.types.find(t => t.startsWith('image/'));
-          if (imgType) { const blob = await item.getType(imgType); aiModal.classList.add('hidden'); processAiImageFile(blob); return; }
-        }
-        alert('クリップボードに画像が見つかりませんでした。先にスクショをコピーするか、画面上で Ctrl+V を押してください。');
-      } else { aiModal.classList.add('hidden'); alert('画面上で Ctrl + V を押すと貼り付けて解析できます！'); }
-    } catch (err) { aiModal.classList.add('hidden'); alert('画面を一度クリックしてから Ctrl + V を押して貼り付けてください！'); }
+  const aiPasteZoneWrap = document.getElementById('ai-paste-zone-wrap');
+  const aiPasteZone = document.getElementById('ai-paste-zone');
+
+  function openPasteWaitBox() {
+    if (!aiPasteZoneWrap || !aiPasteZone) return;
+    aiPasteZoneWrap.classList.remove('hidden');
+    aiPasteZone.innerHTML = '';
+    setTimeout(() => { aiPasteZone.focus(); }, 30);
+  }
+
+  document.getElementById('btn-ai-paste-clipboard').addEventListener('click', () => {
+    setSharedApiKey(inputGeminiKey.value);
+    refreshApiKeyStatusUI();
+    sfx.tap();
+    openPasteWaitBox();
   });
+
+  if (aiPasteZone) {
+    aiPasteZone.addEventListener('paste', e => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].type && items[i].type.startsWith('image/')) {
+            const f = items[i].getAsFile();
+            if (f) {
+              e.preventDefault();
+              e.stopPropagation();
+              aiPasteZone.innerHTML = '';
+              aiPasteZoneWrap.classList.add('hidden');
+              aiModal.classList.add('hidden');
+              processAiImageFile(f);
+              return;
+            }
+          }
+        }
+      }
+      // 画像以外が貼り付けられた場合は枠をクリアして案内
+      e.preventDefault();
+      aiPasteZone.innerHTML = '';
+      alert('クリップボードの内容が画像ではありません。\n問題図をスクリーンショットコピーしてから Ctrl+V または Win+V で貼り付けてください。');
+    });
+    aiPasteZone.addEventListener('input', () => {
+      // テキスト入力が残らないようにクリア
+      if (aiPasteZone.textContent) aiPasteZone.innerHTML = '';
+    });
+  }
 
   function resizeImageFileToBase64(file, maxDim = 960, quality = 0.82) {
     return new Promise((resolve, reject) => {
@@ -1725,7 +1791,7 @@
     '{',
     '  "shapeType": "inscribed_angle" | "tri_angles" | "lines3_parallel" | "lines3" | "lines2" | "triangle" | "right_tri" | "isosceles" | "equilateral" | "quad" | "rect" | "square" | "parallelogram" | "circle" | "sector",',
     '  "dimensions": { "width": 8, "height": 6, "radius": 5, "angle": 120 },',
-    '  "inscribed": { "aDeg": 135, "bDeg": 45, "pDeg": -90 },',
+    '  "inscribed": { "aDeg": 135, "bDeg": 45, "pDeg": -90, "centerText": "80°", "inscText": "x" },',
     '  "lines": { "transDeg": 72, "topDeg": 0, "botDeg": 0 },',
     '  "innerLines": [ { "from": "点", "to": "点", "color": "#ef4444", "dashed": false } ],',
     '  "measurements": [ { "from": "点1", "to": "点2", "text": "例: 8 cm" } ],',
@@ -1738,6 +1804,9 @@
     '- 角度の基準（時計回り・右が0°）: 右=0°, 右下=45°, 真下=90°, 左下=135°, 左=180°, 左上=-135°, 真上=-90°, 右上=-45°。',
     '- 例: 真上にP、左下にA、右下にBがある場合 → { "aDeg": 135, "bDeg": 45, "pDeg": -90 }。',
     '- 問題文や図に中心角・円周角が書かれていなくても、見た目の位置から正確に aDeg, bDeg, pDeg を推定すること。',
+    '- 【ネタバレ厳禁】図に "x", "y", "a", "?" など求める角（未知数）が書かれている場合、絶対に計算して答え（例: 40°）を出さず、"centerText" や "inscText" にそのまま "x" 等を入れること。',
+    '- 中心角に 80° と書かれていて円周角が x の場合: "centerText": "80°", "inscText": "x" とし、aDeg と bDeg の差も約80°（例: aDeg:130, bDeg:50）に合わせる。',
+    '- 逆に円周角に 40° と書かれていて中心角が x の場合: "centerText": "x", "inscText": "40°" とし、aDeg と bDeg の差は約80°に合わせる。',
     '',
     '【標準記号ルール（必ずこの記号で指定）】',
     '- triangle / right_tri / tri_angles: 頂点 A, B, C（直角三角形は ∠B=90° に合わせる）',
@@ -1891,13 +1960,72 @@
       const aVal = Number(ins.aDeg);
       const bVal = Number(ins.bDeg);
       const pVal = Number(ins.pDeg);
+
+      // angles配列からも中心角(O)・円周角(P)の表記を補完取得
+      const findAngText = (vKey) => {
+        if (!Array.isArray(parsed.angles)) return '';
+        const found = parsed.angles.find(a => String(a.vertex || '').trim().toUpperCase() === vKey);
+        return found ? String(found.text || found.label || found.value || '').trim() : '';
+      };
+      const cTextRaw = String(ins.centerText || findAngText('O') || '').trim();
+      const iTextRaw = String(ins.inscText || findAngText('P') || '').trim();
+
+      const parseDegNum = (str) => {
+        const m = String(str || '').match(/(\d+(?:\.\d+)?)/);
+        return m ? parseFloat(m[1]) : null;
+      };
+      const isUnknownLabel = (str) => /[a-zA-Z?？]/.test(String(str || '')) && parseDegNum(str) === null;
+
+      let aDeg = isFinite(aVal) ? normDeg180(Math.round(aVal)) : 135;
+      let bDeg = isFinite(bVal) ? normDeg180(Math.round(bVal)) : 45;
+      const pDeg = isFinite(pVal) ? normDeg180(Math.round(pVal)) : -90;
+
+      // 既知の数値（例: 中心角80° または 円周角40°）があれば弧の開きを正確に合わせる
+      const cNum = parseDegNum(cTextRaw);
+      const iNum = parseDegNum(iTextRaw);
+      const targetSpan = (cNum !== null && cNum >= 10 && cNum <= 350)
+        ? cNum
+        : ((iNum !== null && iNum >= 5 && iNum <= 175) ? iNum * 2 : null);
+      if (targetSpan !== null) {
+        const curArc = getOppositeArcForP(aDeg, bDeg, pDeg);
+        const midDeg = normDeg180(curArc.startDeg + curArc.sweepDeg / 2);
+        if (curArc.flipped) {
+          aDeg = normDeg180(Math.round(midDeg - targetSpan / 2));
+          bDeg = normDeg180(Math.round(midDeg + targetSpan / 2));
+        } else {
+          bDeg = normDeg180(Math.round(midDeg - targetSpan / 2));
+          aDeg = normDeg180(Math.round(midDeg + targetSpan / 2));
+        }
+      }
+
+      // 未知数（x, y, ? 等）または片側だけ数値がある場合は、もう片側を答え隠しにする
+      let centerMask = null, inscMask = null;
+      let centerRevealed = true, inscRevealed = true;
+      if (isUnknownLabel(iTextRaw)) {
+        inscMask = iTextRaw;
+        inscRevealed = false;
+      } else if (cNum !== null && iNum === null) {
+        inscMask = '？';
+        inscRevealed = false;
+      }
+      if (isUnknownLabel(cTextRaw)) {
+        centerMask = cTextRaw;
+        centerRevealed = false;
+      } else if (iNum !== null && cNum === null) {
+        centerMask = '？';
+        centerRevealed = false;
+      }
+
       inscribedState = {
         r: (isFinite(rVal) && rVal > 0) ? clamp(rVal, 2.5, 6.8) : 5.5,
-        aDeg: isFinite(aVal) ? normDeg180(Math.round(aVal)) : 135,
-        bDeg: isFinite(bVal) ? normDeg180(Math.round(bVal)) : 45,
-        pDeg: isFinite(pVal) ? normDeg180(Math.round(pVal)) : -90
+        aDeg,
+        bDeg,
+        pDeg,
+        centerMask,
+        inscMask,
+        centerRevealed,
+        inscRevealed
       };
-      // 点が重ならないよう最小間隔を確保
       if (Math.abs(normDeg180(inscribedState.aDeg - inscribedState.bDeg)) < 10) {
         inscribedState.aDeg = 135;
         inscribedState.bDeg = 45;

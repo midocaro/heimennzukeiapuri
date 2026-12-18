@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>平面図形 2Dシミュレーター v2.2</title>
-  <link rel="stylesheet" href="style.css?v=2.2">
+  <title>平面図形 2Dシミュレーター v2.3</title>
+  <link rel="stylesheet" href="style.css?v=2.3">
 </head>
 <body>
 
@@ -12,7 +12,7 @@
   <header id="app-header">
     <div class="header-left">
       <span class="app-badge">平面図形</span>
-      <h1 class="app-title">2Dシミュレーター <span class="version-tag">v2.2</span></h1>
+      <h1 class="app-title">2Dシミュレーター <span class="version-tag">v2.3</span></h1>
     </div>
     <div class="header-right">
       <button type="button" id="btn-lock-draw" class="draw-lock-btn">✏️ 固定して手書き</button>
@@ -61,7 +61,11 @@
 
         <div class="modal-actions-stack">
           <button type="button" id="btn-ai-launch-camera" class="ai-launch-btn">📷 カメラ撮影 / 画像を選んで2D化</button>
-          <button type="button" id="btn-ai-paste-clipboard" class="ai-paste-btn">📋 コピーした画像を貼り付けて2D化（PC向け）</button>
+          <button type="button" id="btn-ai-paste-clipboard" class="ai-paste-btn">📋 Ctrl+V / Win+V で画像を貼り付ける（PC向け）</button>
+          <div id="ai-paste-zone-wrap" class="ai-paste-zone-wrap hidden">
+            <div id="ai-paste-zone" class="ai-paste-zone" contenteditable="true" spellcheck="false" data-placeholder="ここをクリックして Ctrl+V または Win+V（履歴）で画像を貼り付け"></div>
+            <p class="ai-paste-hint">※枠内が青く光っていればそのまま <code>Ctrl+V</code> / <code>Win+V</code> で貼り付けできます。</p>
+          </div>
           <div class="modal-sub-actions">
             <button type="button" id="btn-ai-save-only" class="secondary-btn">キーだけ保存</button>
             <button type="button" id="btn-ai-clear-key" class="secondary-btn">キーを消去</button>
@@ -106,7 +110,7 @@
         <canvas id="draw-overlay-canvas" class="draw-overlay-canvas hidden"></canvas>
 
         <div id="guide-banner" class="guide-banner">
-          頂点の丸をドラッグして形を変えられます（v2.2 SVG・手書き対応）
+          頂点の丸をドラッグして形を変えられます（v2.3 SVG・手書き対応）
         </div>
 
         <div id="draw-toolbar" class="draw-toolbar hidden">
@@ -316,6 +320,6 @@
     </a>
   </footer>
 
-  <script src="app.js?v=2.2"></script>
+  <script src="app.js?v=2.3"></script>
 </body>
 </html>
