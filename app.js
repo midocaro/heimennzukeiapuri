@@ -137,11 +137,13 @@
     sector:          { w: 6, h: 6, extra: 120 },
     lines2:          { w: 55, h: 0, extra: 0 },
     lines3:          { w: 72, h: -10, extra: 8 },
-    lines3_parallel: { w: 72, h: 0, extra: 0 }
+    lines3_parallel: { w: 72, h: 0, extra: 0 },
+    inscribed_angle: { w: 5.5, h: 120, extra: -90 },
+    tri_angles:      { w: 8, h: 5.5, extra: -1 }
   };
 
   const TOOL_STATUS_MAP = {
-    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v1.5 SVG・手書き対応）'],
+    move:  ['頂点移動・観察モード', '頂点の丸をドラッグして形を変えられます（v1.6 SVG・手書き対応）'],
     inner: ['補助線・塗りモード', '頂点・中点・中心・円周の丸（●）をタップして線を引く／塗る'],
     mark:  ['辺の色分け・記号モード', '辺をタップして色分け・等長（＝）・平行（∥）記号を切替'],
     area:  ['面積・分割モード', '公式・計算結果と高さガイドを表示中（スライダー変更に連動）']
@@ -181,6 +183,8 @@
   let customDragging = null;
   // 2本線・3本線用の角ハイライト（true=濃い、false=薄い）
   let angleWedgeStates = {};
+  let inscribedState = { r: 5.5, aDeg: 150, bDeg: 30, pDeg: -90 }; // SVG角度（度）: 下側=正, 上側=負
+  let extAngleActive = false; // 三角形の外角タップ状態
   const WEDGE_COLORS = ['#ef4444', '#2563eb', '#16a34a', '#f59e0b'];
   const DEFAULT_LINE_STATES = {
     lines2: {
@@ -404,6 +408,30 @@
       sliderDimH.value = String(state.dims.h); valDimH.textContent = state.dims.h + '°';
       sliderDimExtra.value = String(state.dims.extra); valDimExtra.textContent = state.dims.extra + '°';
       return;
+    } else if (t === 'inscribed_angle') {
+      lblDimW.textContent = '円の半径 r';
+      lblDimH.textContent = '中心角 ∠AOB（°）';
+      lblDimExtra.textContent = '点Pの位置（°）';
+      sliderDimW.min = 2.5; sliderDimW.max = 6.8; sliderDimW.step = 0.1;
+      sliderDimH.min = 20; sliderDimH.max = 170; sliderDimH.step = 1;
+      sliderDimExtra.min = -170; sliderDimExtra.max = -10; sliderDimExtra.step = 1;
+      const span = getMinorArcSpanDeg(inscribedState.aDeg, inscribedState.bDeg);
+      state.dims.w = Math.round(inscribedState.r * 10) / 10;
+      state.dims.h = Math.round(span);
+      state.dims.extra = Math.round(inscribedState.pDeg);
+      sliderDimW.value = String(state.dims.w); valDimW.textContent = fmtNum(state.dims.w);
+      sliderDimH.value = String(state.dims.h); valDimH.textContent = state.dims.h + '°';
+      sliderDimExtra.value = String(state.dims.extra); valDimExtra.textContent = state.dims.extra + '°';
+      return;
+    } else if (t === 'tri_angles') {
+      lblDimW.textContent = '底辺 BC'; lblDimH.textContent = '高さ'; lblDimExtra.textContent = '頂点Aの横ズレ';
+      sliderDimW.min = 3; sliderDimW.max = 13; sliderDimW.step = 0.5;
+      sliderDimH.min = 2.5; sliderDimH.max = 10.5; sliderDimH.step = 0.5;
+      sliderDimExtra.min = -5; sliderDimExtra.max = 5; sliderDimExtra.step = 0.5;
+      sliderDimW.value = String(state.dims.w); valDimW.textContent = fmtNum(state.dims.w);
+      sliderDimH.value = String(state.dims.h); valDimH.textContent = fmtNum(state.dims.h);
+      sliderDimExtra.value = String(state.dims.extra); valDimExtra.textContent = fmtNum(state.dims.extra);
+      return;
     } else if (t === 'lines3_parallel') {
       const ls = lineStates.lines3_parallel;
       lblDimW.textContent = '交わる線nの角度（°）';
@@ -433,13 +461,31 @@
       aiAngles = [];
       angleWedgeStates = {};
       resetLineState(type);
+      if (type === 'inscribed_angle') {
+        inscribedState = { r: 5.5, aDeg: 150, bDeg: 30, pDeg: -90 };
+      }
+      if (type === 'tri_angles') {
+        extAngleActive = false;
+      }
     }
     selectedSnap = [];
     centerPt = null;
     const { w, h, extra } = state.dims;
     const hw = (w * UNIT) / 2, hh = (h * UNIT) / 2;
 
-    if (type === 'triangle') {
+    if (type === 'triangle' || type === 'tri_angles') {
+      const shiftX = (type === 'tri_angles') ? -55 : 0;
+      vertices = [
+        { label: 'A', x: CX + shiftX + extra * UNIT, y: CY - hh, draggable: true },
+        { label: 'B', x: CX + shiftX - hw, y: CY + hh, draggable: true },
+        { label: 'C', x: CX + shiftX + hw, y: CY + hh, draggable: true }
+      ];
+      edges = [{ i1: 0, i2: 1, colorIdx: 0, mark: 'none' }, { i1: 1, i2: 2, colorIdx: 0, mark: 'none' }, { i1: 2, i2: 0, colorIdx: 0, mark: 'none' }];
+    } else if (type === 'inscribed_angle') {
+      centerPt = { label: 'O', x: CX, y: CY };
+      vertices = [];
+      edges = [];
+    } else if (false) {
       vertices = [
         { label: 'A', x: CX + extra * UNIT, y: CY - hh, draggable: true },
         { label: 'B', x: CX - hw, y: CY + hh, draggable: true },
@@ -804,6 +850,184 @@
     addLineEndpointHandle(trP2.x, trP2.y, 'tr', 2, true);
   }
 
+
+  function normDeg180(d) {
+    let r = d % 360;
+    if (r > 180) r -= 360;
+    if (r <= -180) r += 360;
+    return r;
+  }
+  function getMinorArcSpanDeg(aDeg, bDeg) {
+    let diff = Math.abs(normDeg180(aDeg - bDeg));
+    return diff;
+  }
+  function vecAngleRad(from, to) {
+    return Math.atan2(to.y - from.y, to.x - from.x);
+  }
+  function drawSectorWedge(parent, cx, cy, a1, a2, r, color, opacity, strokeW, className = '') {
+    const norm = a => { let x = a % (Math.PI * 2); if (x < 0) x += Math.PI * 2; return x; };
+    let s = norm(a1), e = norm(a2);
+    let diff = e - s;
+    if (diff < 0) diff += Math.PI * 2;
+    if (diff > Math.PI) {
+      const tmp = s; s = e; e = tmp;
+      diff = e - s;
+      if (diff < 0) diff += Math.PI * 2;
+    }
+    const x1 = cx + r * Math.cos(s), y1 = cy + r * Math.sin(s);
+    const x2 = cx + r * Math.cos(e), y2 = cy + r * Math.sin(e);
+    const attrs = {
+      d: `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2} Z`,
+      fill: color, 'fill-opacity': opacity, stroke: color, 'stroke-width': strokeW
+    };
+    if (className) attrs.class = className;
+    const path = el('path', attrs);
+    parent.appendChild(path);
+    return { path, midRad: s + diff / 2, deg: Math.round((diff * 180) / Math.PI) };
+  }
+
+  function renderInscribedAngleScene() {
+    const r = inscribedState.r * UNIT;
+    const aRad = (inscribedState.aDeg * Math.PI) / 180;
+    const bRad = (inscribedState.bDeg * Math.PI) / 180;
+    const pRad = (inscribedState.pDeg * Math.PI) / 180;
+
+    const O = { x: CX, y: CY };
+    const A = { x: O.x + r * Math.cos(aRad), y: O.y + r * Math.sin(aRad) };
+    const B = { x: O.x + r * Math.cos(bRad), y: O.y + r * Math.sin(bRad) };
+    const P = { x: O.x + r * Math.cos(pRad), y: O.y + r * Math.sin(pRad) };
+
+    // 円本体
+    layerShapeFill.appendChild(el('circle', { cx: O.x, cy: O.y, r, fill: 'rgba(56,189,248,0.08)', stroke: '#0f172a', 'stroke-width': 2.5 }));
+
+    // 劣弧 AB を強調（下側を通る弧）
+    const ax = A.x, ay = A.y, bx = B.x, by = B.y;
+    let sArc = bRad, eArc = aRad;
+    let diff = eArc - sArc;
+    while (diff < 0) diff += Math.PI * 2;
+    if (diff > Math.PI) {
+      const tmp = sArc; sArc = eArc; eArc = tmp;
+      diff = eArc - sArc;
+      while (diff < 0) diff += Math.PI * 2;
+    }
+    const arcX1 = O.x + r * Math.cos(sArc), arcY1 = O.y + r * Math.sin(sArc);
+    const arcX2 = O.x + r * Math.cos(eArc), arcY2 = O.y + r * Math.sin(eArc);
+    layerMarks.appendChild(el('path', {
+      d: `M ${arcX1} ${arcY1} A ${r} ${r} 0 0 1 ${arcX2} ${arcY2}`,
+      fill: 'none', stroke: '#f59e0b', 'stroke-width': 6, 'stroke-linecap': 'round'
+    }));
+
+    // 中心角ウェッジ & 円周角ウェッジ
+    const wCenter = drawSectorWedge(layerAreaFill, O.x, O.y, vecAngleRad(O, A), vecAngleRad(O, B), 44, '#f59e0b', '0.38', '2');
+    const wInsc = drawSectorWedge(layerAreaFill, P.x, P.y, vecAngleRad(P, A), vecAngleRad(P, B), 42, '#0284c7', '0.38', '2');
+
+    // 線分 OA, OB（中心角）, PA, PB（円周角）
+    layerEdges.appendChild(el('line', { x1: O.x, y1: O.y, x2: A.x, y2: A.y, stroke: '#d97706', 'stroke-width': 2.5, 'stroke-dasharray': '6 4' }));
+    layerEdges.appendChild(el('line', { x1: O.x, y1: O.y, x2: B.x, y2: B.y, stroke: '#d97706', 'stroke-width': 2.5, 'stroke-dasharray': '6 4' }));
+    layerEdges.appendChild(el('line', { x1: P.x, y1: P.y, x2: A.x, y2: A.y, stroke: '#0284c7', 'stroke-width': 3.5 }));
+    layerEdges.appendChild(el('line', { x1: P.x, y1: P.y, x2: B.x, y2: B.y, stroke: '#0284c7', 'stroke-width': 3.5 }));
+
+    const centerDeg = Math.round(getMinorArcSpanDeg(inscribedState.aDeg, inscribedState.bDeg));
+    const inscDeg = Math.round((centerDeg / 2) * 10) / 10;
+
+    if (state.showAnnotations) {
+      drawPillLabel(layerAnnotations, O.x + 62 * Math.cos(wCenter.midRad), O.y + 62 * Math.sin(wCenter.midRad), centerDeg + '°', '#fef3c7', '#d97706', '#92400e');
+      drawPillLabel(layerAnnotations, P.x + 60 * Math.cos(wInsc.midRad), P.y + 60 * Math.sin(wInsc.midRad), inscDeg + '°', '#e0f2fe', '#0284c7', '#075985');
+    }
+
+    // 中心点 O
+    layerVertices.appendChild(el('circle', { cx: O.x, cy: O.y, r: 5.5, fill: '#22c55e', stroke: '#0f172a', 'stroke-width': 1.5 }));
+    if (state.showLabels) {
+      layerLabels.appendChild(el('text', { x: O.x - 18, y: O.y + 4, fill: '#15803d', 'font-size': 18, 'font-weight': '800' }, 'O'));
+    }
+
+    // ドラッグ可能な点 A, B, P
+    const addCircleHandle = (pt, key, color, label, offsetR = 24) => {
+      const ang = vecAngleRad(O, pt);
+      if (state.toolMode === 'move') {
+        const hit = el('circle', { cx: pt.x, cy: pt.y, r: 22, fill: 'transparent', class: 'vertex-hit' });
+        const start = ev => {
+          if (state.isDrawLocked) return;
+          ev.preventDefault(); ev.stopPropagation();
+          customDragging = { kind: 'inscribedPt', key };
+          if (svgStage && svgStage.setPointerCapture) { try { svgStage.setPointerCapture(ev.pointerId); } catch (err) {} }
+          sfx.tap();
+        };
+        hit.addEventListener('pointerdown', start);
+        layerVertices.appendChild(hit);
+        const h = el('circle', { cx: pt.x, cy: pt.y, r: 10, fill: color, stroke: '#fff', 'stroke-width': 2.5, class: 'vertex-handle' });
+        h.addEventListener('pointerdown', start);
+        layerVertices.appendChild(h);
+      } else {
+        layerVertices.appendChild(el('circle', { cx: pt.x, cy: pt.y, r: 6, fill: color, stroke: '#0f172a', 'stroke-width': 1.5 }));
+      }
+      if (state.showLabels) {
+        layerLabels.appendChild(el('text', {
+          x: pt.x + Math.cos(ang) * offsetR, y: pt.y + Math.sin(ang) * offsetR,
+          'text-anchor': 'middle', 'dominant-baseline': 'central',
+          fill: '#0f172a', 'font-size': 19, 'font-weight': '800'
+        }, label));
+      }
+    };
+    addCircleHandle(A, 'A', '#f59e0b', 'A');
+    addCircleHandle(B, 'B', '#f59e0b', 'B');
+    addCircleHandle(P, 'P', '#0284c7', 'P');
+
+    // 下部HUD表示
+    areaHud.classList.remove('hidden');
+    areaHudFormula.textContent = `中心角 ∠AOB = ${centerDeg}°`;
+    areaHudValue.textContent = `円周角 ∠APB = ${inscDeg}°（ちょうど半分）`;
+  }
+
+  function renderTriAnglesExtras() {
+    const A = vertices[0], B = vertices[1], C = vertices[2];
+    if (!A || !B || !C) return;
+
+    // 辺BCの延長線（外角用）
+    const extLen = 125;
+    const dx = C.x - B.x, dy = C.y - B.y, len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    const D = { x: C.x + ux * extLen, y: C.y + uy * extLen };
+    layerEdges.appendChild(el('line', { x1: C.x, y1: C.y, x2: D.x, y2: D.y, stroke: '#475569', 'stroke-width': 3, 'stroke-dasharray': '7 5' }));
+    if (state.showLabels) {
+      layerLabels.appendChild(el('text', { x: D.x + 12, y: D.y + 6, fill: '#475569', 'font-size': 17, 'font-weight': '700' }, 'D'));
+    }
+
+    // 3つの内角
+    const angA = drawSectorWedge(layerAreaFill, A.x, A.y, vecAngleRad(A, B), vecAngleRad(A, C), 38, '#ef4444', extAngleActive ? '0.78' : '0.25', extAngleActive ? '3' : '1.5', extAngleActive ? 'angle-glow' : '');
+    const angB = drawSectorWedge(layerAreaFill, B.x, B.y, vecAngleRad(B, C), vecAngleRad(B, A), 38, '#2563eb', extAngleActive ? '0.78' : '0.25', extAngleActive ? '3' : '1.5', extAngleActive ? 'angle-glow' : '');
+    const angC = drawSectorWedge(layerAreaFill, C.x, C.y, vecAngleRad(C, A), vecAngleRad(C, B), 38, '#16a34a', '0.22', '1.5');
+
+    // 外角 ∠ACD（タップ可能）
+    const angExt = drawSectorWedge(layerAreaFill, C.x, C.y, vecAngleRad(C, D), vecAngleRad(C, A), 48, '#f59e0b', extAngleActive ? '0.78' : '0.24', extAngleActive ? '3.5' : '2', 'ext-angle-hit' + (extAngleActive ? ' angle-glow' : ''));
+    angExt.path.addEventListener('click', ev => {
+      ev.stopPropagation();
+      extAngleActive = !extAngleActive;
+      sfx.select();
+      renderAll();
+    });
+
+    const degA = angA.deg, degB = angB.deg, degC = angC.deg;
+    const degExt = degA + degB; // 厳密に一致させる
+
+    if (state.showAnnotations) {
+      drawPillLabel(layerAnnotations, A.x + 54 * Math.cos(angA.midRad), A.y + 54 * Math.sin(angA.midRad), degA + '°', '#fee2e2', '#ef4444', '#991b1b');
+      drawPillLabel(layerAnnotations, B.x + 54 * Math.cos(angB.midRad), B.y + 54 * Math.sin(angB.midRad), degB + '°', '#dbeafe', '#2563eb', '#1e40af');
+      drawPillLabel(layerAnnotations, C.x + 54 * Math.cos(angC.midRad), C.y + 54 * Math.sin(angC.midRad), degC + '°', '#dcfce7', '#16a34a', '#166534');
+      drawPillLabel(layerAnnotations, C.x + 68 * Math.cos(angExt.midRad), C.y + 68 * Math.sin(angExt.midRad), extAngleActive ? (degExt + '°') : '外角？', '#fef3c7', '#f59e0b', '#92400e');
+    }
+
+    // 下部HUD表示
+    areaHud.classList.remove('hidden');
+    if (extAngleActive) {
+      areaHudFormula.textContent = `外角 ∠ACD = ∠A (${degA}°) + ∠B (${degB}°)`;
+      areaHudValue.textContent = `= ${degExt}°（他の2つの内角の和！）`;
+    } else {
+      areaHudFormula.textContent = `内角の和: ${degA}° + ${degB}° + ${degC}° = ${degA + degB + degC}°`;
+      areaHudValue.textContent = '外角（オレンジ）をタップ！';
+    }
+  }
+
   function renderAll() {
     clearEl(layerAreaFill); clearEl(layerShapeFill); clearEl(layerEdges);
     clearEl(layerInner); clearEl(layerMarks); clearEl(layerAnnotations);
@@ -816,6 +1040,10 @@
     if (t === 'lines2' || t === 'lines3' || t === 'lines3_parallel') {
       renderIntersectingLinesScene();
       updateAreaHUD();
+      updatePointProgressHUD();
+      return;
+    } else if (t === 'inscribed_angle') {
+      renderInscribedAngleScene();
       updatePointProgressHUD();
       return;
     } else if (t === 'circle') {
@@ -971,6 +1199,11 @@
       }
     });
 
+    if (t === 'tri_angles') {
+      renderTriAnglesExtras();
+      updatePointProgressHUD();
+      return;
+    }
     updateAreaHUD();
     updatePointProgressHUD();
   }
@@ -1077,7 +1310,7 @@
     const px = clamp(p.x, 40, VIEW_W - 40);
     const py = clamp(p.y, 40, VIEW_H - 40);
 
-    if (t === 'triangle' || t === 'quad') {
+    if (t === 'triangle' || t === 'tri_angles' || t === 'quad') {
       // 自由移動
       vertices[idx].x = px;
       vertices[idx].y = py;
@@ -1291,6 +1524,27 @@
     if (customDragging === null) return;
     if (typeof customDragging === 'object' && customDragging.kind === 'lineEnd') {
       applyLineEndpointDrag(customDragging, svgCoords(ev));
+      return;
+    }
+    if (typeof customDragging === 'object' && customDragging.kind === 'inscribedPt') {
+      const p = svgCoords(ev);
+      const dx = p.x - CX, dy = p.y - CY;
+      let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (customDragging.key === 'P') {
+        // 優弧側（上側 -170° 〜 -10°）を動くように制限
+        if (deg > 0) deg = (deg > 90) ? -170 : -10;
+        inscribedState.pDeg = Math.round(clamp(deg, -170, -10));
+      } else if (customDragging.key === 'A') {
+        // 下側左側 (95° 〜 172°)
+        inscribedState.aDeg = Math.round(clamp(deg < 0 ? 172 : deg, 95, 172));
+        inscribedState.r = Math.round(clamp(Math.hypot(dx, dy) / UNIT, 2.5, 6.8) * 10) / 10;
+      } else if (customDragging.key === 'B') {
+        // 下側右側 (8° 〜 85°)
+        inscribedState.bDeg = Math.round(clamp(deg < 0 ? 8 : deg, 8, 85));
+        inscribedState.r = Math.round(clamp(Math.hypot(dx, dy) / UNIT, 2.5, 6.8) * 10) / 10;
+      }
+      syncDimensionUI();
+      renderAll();
       return;
     }
     applyShapeDrag(customDragging, svgCoords(ev));
@@ -1538,6 +1792,16 @@
       lineStates.lines3_parallel.top.len = hv;
       lineStates.lines3_parallel.bot.len = hv;
       lineStates.lines3_parallel.tr.len = ev;
+    }
+    if (state.shapeType === 'inscribed_angle') {
+      inscribedState.r = clamp(wv, 2.5, 6.8);
+      const half = clamp(hv, 20, 170) / 2;
+      inscribedState.aDeg = Math.round(90 + half);
+      inscribedState.bDeg = Math.round(90 - half);
+      inscribedState.pDeg = Math.round(clamp(ev, -170, -10));
+      syncDimensionUI();
+      renderAll();
+      return;
     }
     buildShapeGeometry(state.shapeType, true);
   };

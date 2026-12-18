@@ -331,3 +331,6 @@
 
   .angle-wedge { cursor: pointer; transition: fill-opacity 0.15s, stroke-width 0.15s; }
   .angle-wedge:hover { filter: brightness(0.95); }
+
+  .angle-glow { filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.75)); }
+  .ext-angle-hit { cursor: pointer; transition: fill-opacity 0.15s, stroke-width 0.15s; }
